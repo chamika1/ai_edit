@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   Clapperboard, Download, Film, FolderOpen, Maximize, Pause, Play,
   Plus, Redo2, Scissors, SkipBack, SkipForward, Trash2, Undo2, Upload, Video,
@@ -13,7 +13,7 @@ import {
 } from '@/lib/project';
 
 import { AgentPanel, AudioPreview, CaptionsPanel, ClipEffects, CreatePanel, LayerInspector, ReelsPanel, VideoOverlayPreview, layerIcons, layerNames, post, waitForJob, type Proposal, type Settings } from './studio-controls';
-import { clipBounds, defaultExport, defaultTransform, formats, layerKinds, projectCaptions, ratios, type ExportOptions, type FaceBox, type Layer } from '@/lib/studio';
+import { clipBounds, defaultExport, defaultTransform, formats, layerKinds, ratios, type ExportOptions, type FaceBox, type Layer } from '@/lib/studio';
 import { mediaKind } from '@/lib/asset-types';
 import { loadStudioFont } from '@/lib/studio-fonts';
 import { OverlayFrame, overlayProps } from '@/lib/visuals';
@@ -27,7 +27,8 @@ import { Slider } from '@/components/ui/slider';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { applyTemplate, type TemplateId } from '@/lib/templates';
-import { ProjectName, ToolButton, WorkspaceMode } from './editor-controls';
+import { ProjectName, TimeJump, ToolButton, WorkspaceMode } from './editor-controls';
+import { TimelineRuler, TimelineTracks } from './timeline-view';
 
 declare global {
   interface Window {
@@ -45,6 +46,16 @@ const editorTabs = [
 ] as const;
 type EditorTab = typeof editorTabs[number]['value'];
 type History = { past: Project[]; current: Project; future: Project[] };
+
+const EditorTabsList = memo(function EditorTabsList() {
+  return <TabsList className="studio-tabs" aria-label="Editing panels" transition={{ type: 'spring', stiffness: 480, damping: 39 }}>
+    {editorTabs.map(({ value, label, short, icon: Icon }) =>
+      <TabsTrigger key={value} value={value} aria-label={label} className="studio-tab">
+        <Icon size={16} /><span>{short}</span>
+      </TabsTrigger>,
+    )}
+  </TabsList>;
+});
 
 function useProject() {
   const [history, setHistory] = useState<History>({ past: [], current: emptyProject, future: [] });
@@ -105,10 +116,9 @@ export default function Editor() {
   const fonts = useMemo(() => project.assets.filter((asset) => asset.kind === 'font'), [project.assets]);
   useEffect(() => { for (const font of fonts) void loadStudioFont(font.id, assetUrl(font.id, 'media')); }, [fonts]);
   const cueMarkers = useMemo(() => {
-    const cues = projectCaptions(project);
-    const stride = Math.max(1, Math.ceil(cues.length / 700));
-    return cues.filter((_, index) => index % stride === 0);
-  }, [project]);
+    const stride = Math.max(1, Math.ceil(overlay.cues.length / 700));
+    return overlay.cues.filter((_, index) => index % stride === 0);
+  }, [overlay.cues]);
   useEffect(() => {
     setDesktop(Boolean(window.desktopEditor));
     const refresh = () => { void fetch('/api/settings', { cache: 'no-store' }).then((response) => response.json()).then(setProviders).catch(() => undefined); };
@@ -133,6 +143,7 @@ export default function Editor() {
   const stage = useRef<HTMLDivElement>(null);
   const timelineScroll = useRef<HTMLDivElement>(null);
   const seekFrame = useRef(0);
+  const resumeAfterScrub = useRef(false);
   const operation = useRef(false);
   const frame = Math.min(position, total);
   const active = timeline.find((entry) => entry.start <= frame && frame < entry.end) ?? timeline.at(-1);
@@ -141,22 +152,27 @@ export default function Editor() {
   const activeAsset = active && assets.get(active.clip.assetId);
   const currentSource = active ? active.clip.inFrame + Math.min(frame, active.end - 1) - active.start : 0;
   const sourceAtMount = useRef(currentSource);
+  const rulerFrames = useMemo(() => FPS * Math.max(12, Math.ceil(total / FPS),
+    ...((project.layers ?? []).map((layer) => Math.ceil(layer.end / FPS)))), [total, project.layers]);
 
-  function seek(value: number) {
+  function seek(value: number, reveal = true) {
     const next = Math.max(0, Math.min(total, Math.round(value)));
     const entry = timeline.find((candidate) => candidate.start <= next && next < candidate.end) ?? timeline.at(-1);
     seekFrame.current = next;
     setPosition(next);
     const scroll = timelineScroll.current;
-    if (scroll && zoom > 0) {
-      const length = Math.max(FPS * 12, Math.ceil(total / FPS) * FPS);
-      const pixel = next / length * scroll.scrollWidth;
+    if (reveal && scroll && zoom > 0) {
+      const pixel = next / rulerFrames * (scroll.firstElementChild?.clientWidth ?? scroll.scrollWidth);
       if (pixel < scroll.scrollLeft || pixel > scroll.scrollLeft + scroll.clientWidth) {
         scroll.scrollLeft = Math.max(0, pixel - scroll.clientWidth * .3);
       }
     }
-    if (entry && entry.clip.id === active?.clip.id && video.current?.readyState) {
-      video.current.currentTime = (entry.clip.inFrame + Math.min(next, entry.end - 1) - entry.start) / FPS;
+    if (entry) {
+      sourceAtMount.current = entry.clip.inFrame + Math.min(next, entry.end - 1) - entry.start;
+      if (entry.clip.id === active?.clip.id && video.current?.readyState) {
+        const time = sourceAtMount.current / FPS;
+        if (Math.abs(video.current.currentTime - time) >= .5 / FPS) video.current.currentTime = time;
+      }
     }
   }
 
@@ -168,18 +184,42 @@ export default function Editor() {
 
   function onReady(element: HTMLVideoElement) {
     element.currentTime = sourceAtMount.current / FPS;
-    if (playing) void element.play().catch(() => setPlaying(false));
+    if (playing) void play(element);
+  }
+
+  async function play(element: HTMLVideoElement) {
+    try { await element.play(); }
+    catch (error) {
+      if (video.current !== element || (error instanceof DOMException && error.name === 'AbortError')) return;
+      setPlaying(false);
+      setError('Could not start playback.');
+    }
+  }
+
+  function scrub(active: boolean) {
+    if (active) {
+      resumeAfterScrub.current = playing;
+      video.current?.pause();
+      setPlaying(false);
+    } else if (resumeAfterScrub.current) {
+      resumeAfterScrub.current = false;
+      if (seekFrame.current < total) setPlaying(true);
+    }
   }
 
   useEffect(() => {
     if (!playing || !active) return;
+    const mounted = video.current;
+    if (mounted?.readyState && mounted.paused) void play(mounted);
     let request = 0;
     const update = () => {
       const element = video.current;
       if (element && !element.seeking && element.readyState >= 2) {
         const sourceFrame = Math.floor(element.currentTime * FPS + 0.001);
         if (sourceFrame >= active.clip.outFrame || element.ended) {
-          element.pause();
+          const next = timeline.find((entry) => entry.start === active.end);
+          const continuous = !element.ended && next?.clip.assetId === active.clip.assetId && next.clip.inFrame === active.clip.outFrame;
+          if (!continuous) element.pause();
           seekFrame.current = active.end;
           setPosition(active.end);
           if (active.end >= total) {
@@ -198,30 +238,17 @@ export default function Editor() {
     };
     request = requestAnimationFrame(update);
     return () => cancelAnimationFrame(request);
-  }, [active, playing, total]);
+  }, [active, playing, timeline, total]);
 
   function togglePlayback() {
-    const element = video.current;
-    if (!element || !active) return;
+    if (!video.current || !active) return;
     if (playing) {
-      element.pause();
+      video.current.pause();
       setPlaying(false);
       return;
     }
-    if (frame >= total) {
-      seek(0);
-      if (active !== timeline[0]) {
-        setPlaying(true);
-        return;
-      }
-    }
+    if (frame >= total) seek(0);
     setPlaying(true);
-    if (element.readyState) {
-      void element.play().catch(() => {
-        setPlaying(false);
-        setError('Could not start playback.');
-      });
-    }
   }
 
   function editProject(next: Project) {
@@ -510,21 +537,22 @@ export default function Editor() {
   function undo() { stopEdit(); history.undo(); }
   function redo() { stopEdit(); history.redo(); }
 
+  const editorShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (rendered || busy || (event.target instanceof HTMLElement && /INPUT|TEXTAREA|BUTTON|SELECT/.test(event.target.tagName))) return;
+    if (event.code === 'Space') { event.preventDefault(); togglePlayback(); }
+    else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+      event.preventDefault();
+      if (!draft?.changed) { if (event.shiftKey) redo(); else undo(); }
+    } else if (event.key.toLowerCase() === 's' && !event.ctrlKey && !event.metaKey) split();
+    else if (event.key === 'Delete') remove();
+    else if (event.key === 'ArrowLeft') { event.preventDefault(); seek(frame - 1); }
+    else if (event.key === 'ArrowRight') { event.preventDefault(); seek(frame + 1); }
+  });
   useEffect(() => {
-    function shortcut(event: KeyboardEvent) {
-      if (rendered || busy || (event.target instanceof HTMLElement && /INPUT|TEXTAREA|BUTTON|SELECT/.test(event.target.tagName))) return;
-      if (event.code === 'Space') { event.preventDefault(); togglePlayback(); }
-      else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
-        event.preventDefault();
-        if (!draft?.changed) { if (event.shiftKey) redo(); else undo(); }
-      } else if (event.key.toLowerCase() === 's' && !event.ctrlKey && !event.metaKey) split();
-      else if (event.key === 'Delete') remove();
-      else if (event.key === 'ArrowLeft') { event.preventDefault(); seek(frame - 1); }
-      else if (event.key === 'ArrowRight') { event.preventDefault(); seek(frame + 1); }
-    }
+    const shortcut = (event: KeyboardEvent) => editorShortcut(event);
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  });
+  }, []);
 
   const activeKey = active ? `${active.clip.id}-${active.clip.inFrame}-${active.clip.outFrame}-${active.start}` : '';
   const lastKey = useRef('');
@@ -532,12 +560,13 @@ export default function Editor() {
     sourceAtMount.current = currentSource;
     lastKey.current = activeKey;
   }
+  useLayoutEffect(() => {
+    const element = video.current;
+    if (!element?.readyState) return;
+    const time = sourceAtMount.current / FPS;
+    if (element.paused || Math.abs(element.currentTime - time) > 2 / FPS) element.currentTime = time;
+  }, [activeKey]);
 
-  const rulerSeconds = Math.max(12, Math.ceil(total / FPS), ...((project.layers ?? []).map((layer) => Math.ceil(layer.end / FPS))));
-  const tickStep = Math.max(1, Math.ceil(rulerSeconds / 12));
-  const ticks = Array.from({ length: Math.floor(rulerSeconds / tickStep) + 1 }, (_, index) => index * tickStep);
-  const rulerFrames = rulerSeconds * FPS;
-  const ratio = (value: number) => `${value / rulerFrames * 100}%`;
   const selectedIndex = timeline.findIndex((entry) => entry.clip.id === selected?.clip.id);
   const disabled = Boolean(busy || draft?.changed);
   const aspect = project.ratio ?? '16:9';
@@ -631,7 +660,7 @@ export default function Editor() {
           </div>
           <div className="stage" ref={stage}>
             <div className="canvas" data-aspect={aspect}>
-              {active && activeAsset ? <video key={activeKey} ref={video} src={assetUrl(activeAsset.id)} playsInline muted={muted}
+              {active && activeAsset ? <video key={activeAsset.id} ref={video} src={assetUrl(activeAsset.id)} playsInline muted={muted}
                 style={{ filter: pictureFilter, objectFit: reframe ? 'cover' : 'contain', objectPosition: face ? `${clipBounds((face.x + face.w / 2) * 100, 0, 100)}% 50%` : 'center' }}
                 preload="auto" onLoadedMetadata={(event) => onReady(event.currentTarget)}
                 onError={() => { setPlaying(false); setError('This media is no longer available. Import it again to continue.'); }}
@@ -642,13 +671,7 @@ export default function Editor() {
           </div>
           <AudioPreview project={project} frame={frame} playing={playing && !rendered} muted={muted} />
           <div className="transport">
-            <div className="clock"><button className="clock-jump" disabled={!total} title="Jump to timeline time" onClick={() => {
-              const value = window.prompt('Jump to time in seconds, MM:SS, or HH:MM:SS', timecode(frame).slice(0, -3));
-              if (value === null) return;
-              const parts = value.trim().split(':');
-              const valid = parts.length <= 3 && parts.every((part) => /^\d+(?:\.\d+)?$/.test(part));
-              if (valid) seek(parts.reduce((result, part) => result * 60 + Number(part), 0) * FPS);
-            }}><b>{timecode(frame)}</b></button><span> / {timecode(total)}</span></div>
+            <div className="clock"><TimeJump frame={frame} disabled={!total} seek={seek} /><span> / {timecode(total)}</span></div>
             <div className="transport-buttons">
               <ToolButton label="Go to start" disabled={!total} onClick={() => seek(0)}><SkipBack size={17} /></ToolButton>
               <ToolButton className="play" label={playing ? 'Pause' : 'Play'} disabled={!total} onClick={togglePlayback}>{playing ? <Pause size={18} /> : <Play size={18} />}</ToolButton>
@@ -663,13 +686,7 @@ export default function Editor() {
 
         <aside className="inspector panel" aria-label="Clip inspector">
           <Tabs value={tab} onValueChange={(value) => setTab(value as EditorTab)} className="inspector-tabs">
-            <TabsList className="studio-tabs" aria-label="Editing panels">
-              {editorTabs.map(({ value, label, short, icon: Icon }) =>
-                <TabsTrigger key={value} value={value} aria-label={label} className="studio-tab">
-                  <Icon size={16} /><span>{short}</span>
-                </TabsTrigger>
-              )}
-            </TabsList>
+            <EditorTabsList />
             <TabsContent value="clip" className="inspector-scroll">
               {selectedLayer ? <LayerInspector key={selectedLayer.id} layer={selectedLayer}
               asset={'assetId' in selectedLayer ? assets.get(selectedLayer.assetId) : undefined} frame={frame} disabled={disabled}
@@ -722,71 +739,58 @@ export default function Editor() {
               })}</>}
             </div>
             <div className="timeline-scroll" ref={timelineScroll}>
-              <div className="timeline-inner" style={{ width: `${2 ** zoom * 100}%` }}>
-                <div className="ruler">
-                  {ticks.map((seconds) => <span key={seconds} style={{ left: ratio(seconds * FPS) }}>{timecode(seconds * FPS).slice(0, -3)}</span>)}
-                  <input type="range" aria-label="Timeline playhead" min="0" max={rulerFrames} value={frame} disabled={!total} onChange={(event) => seek(Number(event.target.value))} />
-                </div>
-                <div className="lane" onPointerDown={(event) => {
-                  if (event.target !== event.currentTarget || !total) return;
-                  const bounds = event.currentTarget.getBoundingClientRect();
+              <div className="timeline-inner" style={{ width: `${2 ** zoom * 100}%` }}
+                onPointerDown={(event) => {
+                  const target = event.target;
+                  if (!(target instanceof HTMLElement) || !target.classList.contains('video-lane') || event.button !== 0 || !total) return;
+                  const bounds = target.getBoundingClientRect();
                   seek((event.clientX - bounds.left) / bounds.width * rulerFrames);
+                }}
+                onClick={(event) => {
+                  const target = event.target;
+                  const item = target instanceof Element ? target.closest<HTMLButtonElement>('[data-frame]') : null;
+                  if (!item) return;
+                  const { clip, cue, layer, frame: targetFrame } = item.dataset;
+                  if (clip) setSelectedId(clip);
+                  setLayerId(layer ?? '');
+                  setTab(cue ? 'captions' : 'clip');
+                  seek(Number(targetFrame));
+                }}
+                onDragOver={(event) => {
+                  const target = event.target;
+                  if (!(target instanceof Element)) return;
+                  const types = event.dataTransfer.types;
+                  if ((types.includes('application/x-ai-clip') && target.closest('[data-clip]')) ||
+                    (types.includes('application/x-ai-layer') && target.closest('[data-layer-kind]'))) {
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = 'move';
+                  }
+                }}
+                onDrop={(event) => {
+                  const target = event.target;
+                  if (!(target instanceof Element)) return;
+                  const clip = target.closest<HTMLElement>('[data-clip]');
+                  const draggedClip = event.dataTransfer.getData('application/x-ai-clip');
+                  if (clip?.dataset.clip && draggedClip) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    moveTimelineClip(draggedClip, clip.dataset.clip);
+                    return;
+                  }
+                  const lane = target.closest<HTMLElement>('[data-layer-kind]');
+                  const draggedLayer = event.dataTransfer.getData('application/x-ai-layer');
+                  if (!lane || !draggedLayer) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const bounds = lane.getBoundingClientRect();
+                  const grip = Number(event.dataTransfer.getData('application/x-ai-layer-offset')) || 0;
+                  moveLayer(draggedLayer, Math.round((event.clientX - bounds.left) / bounds.width * rulerFrames) - grip);
                 }}>
-                  {timeline.map((entry) => {
-                    const asset = assets.get(entry.clip.assetId);
-                    return <button className={`clip ${selected?.clip.id === entry.clip.id ? 'selected' : ''}`} key={entry.clip.id}
-                      style={{ left: ratio(entry.start), width: ratio(lengthOf(entry.clip)), backgroundImage: `url("${assetUrl(entry.clip.assetId, 'poster')}")` }}
-                      aria-label={`Select ${asset?.name ?? 'clip'} at ${timecode(entry.start)}`}
-                      title={`${asset?.name ?? 'Clip'} · ${timecode(lengthOf(entry.clip))}`}
-                      draggable={!disabled}
-                      onDragStart={(event) => event.dataTransfer.setData('application/x-ai-clip', entry.clip.id)}
-                      onDragOver={(event) => { if (event.dataTransfer.types.includes('application/x-ai-clip')) event.preventDefault(); }}
-                      onDrop={(event) => {
-                        const draggedId = event.dataTransfer.getData('application/x-ai-clip');
-                        if (!draggedId) return;
-                        event.preventDefault();
-                        event.stopPropagation();
-                        moveTimelineClip(draggedId, entry.clip.id);
-                      }}
-                      onClick={() => { setLayerId(''); setSelectedId(entry.clip.id); setTab('clip'); seek(entry.start); }}>
-                      <span><Film size={13} /> {asset?.name}</span>
-                    </button>;
-                  })}
-                  {!total && <span className="lane-empty">Imported videos appear on this track</span>}
-                </div>
-                {total > 0 && <>
-                  <div className="lane compact">
-                    {cueMarkers.map((cue) => <button className="track-item caption-item" key={cue.id} title={cue.text}
-                      style={{ left: ratio(cue.start), width: ratio(cue.end - cue.start) }}
-                      onClick={() => { setTab('captions'); setLayerId(''); seek(cue.start); }}>{cue.text}</button>)}
-                  </div>
-                  {layerKinds.map((kind) => <div key={kind} className="lane compact" aria-label={layerNames[kind]}
-                    onDragOver={(event) => { if (event.dataTransfer.types.includes('application/x-ai-layer')) event.preventDefault(); }}
-                    onDrop={(event) => {
-                      const draggedId = event.dataTransfer.getData('application/x-ai-layer');
-                      if (!draggedId) return;
-                      event.preventDefault();
-                      event.stopPropagation();
-                      const bounds = event.currentTarget.getBoundingClientRect();
-                      const grip = Number(event.dataTransfer.getData('application/x-ai-layer-offset')) || 0;
-                      moveLayer(draggedId, Math.round((event.clientX - bounds.left) / bounds.width * rulerFrames) - grip);
-                    }}>
-                    {(project.layers ?? []).filter((layer) => layer.kind === kind).map((layer) =>
-                      <button key={layer.id} className={`track-item ${kind}-item ${layer.id === layerId ? 'selected' : ''}`}
-                        draggable={!disabled} onDragStart={(event) => {
-                          const bounds = event.currentTarget.getBoundingClientRect();
-                          const grip = Math.max(0, Math.round((event.clientX - bounds.left) / bounds.width * (layer.end - layer.start)));
-                          event.dataTransfer.setData('application/x-ai-layer', layer.id);
-                          event.dataTransfer.setData('application/x-ai-layer-offset', String(grip));
-                        }}
-                        style={{ left: ratio(layer.start), width: ratio(layer.end - layer.start) }}
-                        onClick={() => { setLayerId(layer.id); setTab('clip'); seek(layer.start); }}>
-                        {layer.kind === 'text' ? layer.text : 'assetId' in layer ? assets.get(layer.assetId)?.name : layer.look}
-                      </button>,
-                    )}
-                  </div>)}
-                </>}
-                {total > 0 && <div className="playhead multi-playhead"  style={{ left: ratio(frame) }} />}
+                <TimelineRuler frame={frame} total={total} rulerFrames={rulerFrames} scroll={timelineScroll} zoom={zoom} seek={seek} onScrub={scrub} />
+                <TimelineTracks entries={timeline} assets={assets} cues={cueMarkers} layers={project.layers}
+                  selectedClip={selected?.clip.id} selectedLayer={layerId} rulerFrames={rulerFrames} disabled={disabled} />
+                {total > 0 && <div className="playhead multi-playhead" aria-hidden="true"
+                  style={{ '--playhead-progress': frame / rulerFrames } as CSSProperties} />}
               </div>
             </div>
           </div>

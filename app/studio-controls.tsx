@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { flushSync } from 'react-dom';
 import { AudioLines, Captions, Film, ImagePlus, Layers, Sparkles, Type, Wand2 } from 'lucide-react';
 import { assetUrl, type Asset, type Clip, type Project, FPS, layout, timecode } from '@/lib/project';
@@ -14,6 +14,7 @@ import { AssetSources } from './asset-sources';
 import { Button } from '@/components/ui/button';
 import { singlishToSinhala } from '@/lib/singlish';
 import { captionLabels } from '@/lib/visuals';
+import { fontStack } from '@/lib/studio-fonts';
 
 export interface Settings { claude: boolean; gemini: boolean; references: boolean; googleStt: boolean; deepseek: boolean }
 export type RunJob = <T>(label: string, work: () => Promise<T>) => Promise<T | undefined>;
@@ -204,7 +205,8 @@ export function CaptionsPanel({ project, asset, frame, disabled, claude, google,
   const pageIndex = Math.min(page, pageCount - 1);
   const visible = cues.slice(pageIndex * 80, (pageIndex + 1) * 80);
   const current = cues.find((cue) => cue.id === selectedCue);
-  const timelineCues = projectCaptions({ ...project, captionsEnabled: true });
+  const timelineCues = useMemo(() => projectCaptions({ ...project, captionsEnabled: true }), [project]);
+  const captionStyle = project.captionStyle ?? 'outline';
 
   function store(next: Transcript) {
     if (asset) edit({ ...project, transcripts: { ...project.transcripts, [asset.id]: next }, captionsEnabled: true });
@@ -271,9 +273,16 @@ export function CaptionsPanel({ project, asset, frame, disabled, claude, google,
       onChange={(event) => setPolish(event.target.checked)} /> Polish Sinhala automatically with DeepSeek</label>
     <Button variant="default" className="primary subsection-primary" disabled={!asset} onClick={() => void generate(false)}>Generate for clip</Button>
     <Button variant="outline" className="secondary" disabled={!project.tracks[0].clips.length} onClick={() => void generate(true)}>Generate for timeline</Button>
-    <label>Caption style<select value={project.captionStyle ?? 'outline'} onChange={(event) => edit({ ...project, captionStyle: event.target.value as typeof styles[number] })}>
-      {styles.map((style) => <option key={style} value={style}>{captionLabels[style]}</option>)}
-    </select></label>
+    <div className="caption-style-control">
+      <label>Caption style<select aria-label="Caption style" value={captionStyle} onChange={(event) => edit({ ...project, captionStyle: event.target.value as typeof styles[number] })}>
+        {styles.map((style) => <option key={style} value={style}>{captionLabels[style]}</option>)}
+      </select></label>
+      <div className="caption-sample" data-caption-style={captionStyle}
+        style={{ '--sample-font': fontStack(project.captionFontId) } as CSSProperties}
+        aria-label={`${captionLabels[captionStyle]} sample`}>
+        <span key={captionStyle}><span lang="si">සිංහල</span>{captionStyle !== 'pop' && ' captions'}</span>
+      </div>
+    </div>
     <label>Caption font<select aria-label="Caption font" value={project.captionFontId ?? ''} onChange={(event) => edit({ ...project, captionFontId: event.target.value || undefined })}>
       <option value="">Studio Sinhala</option>{project.assets.filter((item) => item.kind === 'font').map((font) => <option key={font.id} value={font.id}>{font.fontFamily || font.name}</option>)}
     </select></label>

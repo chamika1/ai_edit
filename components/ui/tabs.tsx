@@ -4,6 +4,7 @@ import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 import * as TabsPrimitive from "@animate-ui/react/primitives/radix-ui/tabs"
+import { Tabs as RadixTabs } from "radix-ui"
 
 function Tabs({
   className,
@@ -77,9 +78,9 @@ function TabsTrigger({
 function TabsContent({
   className,
   ...props
-}: React.ComponentProps<typeof TabsPrimitive.Content>) {
+}: React.ComponentProps<typeof RadixTabs.Content>) {
   return (
-    <TabsPrimitive.Content
+    <RadixTabs.Content
       data-slot="tabs-content"
       className={cn("flex-1 outline-none", className)}
       {...props}

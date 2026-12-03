@@ -14,6 +14,8 @@ import {
 
 import { AgentPanel, AudioPreview, CaptionsPanel, ClipEffects, CreatePanel, LayerInspector, ReelsPanel, VideoOverlayPreview, layerIcons, layerNames, post, waitForJob, type Proposal, type Settings } from './studio-controls';
 import { clipBounds, defaultExport, defaultTransform, formats, layerKinds, projectCaptions, ratios, type ExportOptions, type FaceBox, type Layer } from '@/lib/studio';
+import { mediaKind } from '@/lib/asset-types';
+import { loadStudioFont } from '@/lib/studio-fonts';
 import { OverlayFrame, overlayProps } from '@/lib/visuals';
 import { browserLoad, browserSave } from '@/lib/storage';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
@@ -23,6 +25,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Slider } from '@/components/ui/slider';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { applyTemplate, type TemplateId } from '@/lib/templates';
 import { ProjectName, ToolButton, WorkspaceMode } from './editor-controls';
 
 declare global {
@@ -98,6 +101,8 @@ export default function Editor() {
   const [rendered, setRendered] = useState('');
   const [desktop, setDesktop] = useState(false);
   const overlay = useMemo(() => overlayProps(project), [project]);
+  const fonts = useMemo(() => project.assets.filter((asset) => asset.kind === 'font'), [project.assets]);
+  useEffect(() => { for (const font of fonts) void loadStudioFont(font.id, assetUrl(font.id, 'media')); }, [fonts]);
   const cueMarkers = useMemo(() => {
     const cues = projectCaptions(project);
     const stride = Math.max(1, Math.ceil(cues.length / 700));
@@ -235,6 +240,12 @@ export default function Editor() {
   }
 
   function add(asset: Asset, imported = false) {
+    if (asset.kind === 'font' || asset.kind === 'lut') {
+      if (imported) editProject({ ...project, assets: [...project.assets, asset] });
+      else if (asset.kind === 'font') { editProject({ ...project, captionFontId: asset.id }); setTab('captions'); }
+      else if (selected) { changeClip({ lutId: asset.id }); setTab('clip'); setLayerId(''); }
+      return;
+    }
     if (asset.kind === 'image' || asset.kind === 'audio') {
       const updated = imported ? { ...project, assets: [...project.assets, asset] } : project;
       if (!total || (project.layers?.length ?? 0) >= 50) {
@@ -285,9 +296,7 @@ export default function Editor() {
     }
     if (file.size > MAX_UPLOAD) { setError('Use the desktop importer for files over 200 MB.'); return; }
     const asset = await runJob('Preparing media…', async () => {
-      const suffix = file.name.toLowerCase().split('.').at(-1) ?? '';
-      const kind = file.type.startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp'].includes(suffix) ? 'image'
-        : file.type.startsWith('audio/') || ['mp3', 'wav', 'm4a', 'aac', 'flac'].includes(suffix) ? 'audio' : 'video';
+      const kind = mediaKind(file.name, file.type);
       const response = await fetch('/api/assets', {
         method: 'POST', headers: { 'x-file-name': encodeURIComponent(file.name), 'x-media-kind': kind }, body: file,
       });
@@ -333,7 +342,7 @@ export default function Editor() {
     if (!total || (project.layers?.length ?? 0) >= 50) { setError('Add a main timeline clip before placing B-roll.'); return; }
     const start = Math.min(frame, total - 1);
     const layer: Layer = { kind: 'video', id: crypto.randomUUID(), start, end: Math.min(total, start + asset.frames, start + 5 * FPS),
-      assetId: asset.id, inFrame: 0, transform: { ...defaultTransform, x: 24, y: -17 } };
+      assetId: asset.id, inFrame: 0, fullFrame: asset.alpha || undefined, transform: asset.alpha ? { ...defaultTransform } : { ...defaultTransform, x: 24, y: -17 } };
     editProject({ ...project, layers: [...(project.layers ?? []), layer] });
     setLayerId(layer.id);
     setTab('clip');
@@ -358,6 +367,16 @@ export default function Editor() {
     editProject({ ...project, layers: [...(project.layers ?? []), layer] });
     setLayerId(layer.id);
     setTab('clip');
+  }
+
+  function chooseTemplate(id: TemplateId) {
+    const next = applyTemplate(project, id, frame, crypto.randomUUID());
+    if (next === project) { setError('Add a video and leave room for a title before using this template.'); return; }
+    editProject(next);
+    if ((next.layers?.length ?? 0) > (project.layers?.length ?? 0)) {
+      setLayerId(next.layers!.at(-1)!.id);
+      setTab('clip');
+    }
   }
 
   function changeClip(options: NonNullable<Clip['options']>) {
@@ -582,19 +601,21 @@ export default function Editor() {
             <Button variant="ghost" className="upload" onClick={() => void chooseMedia()} disabled={disabled || !history.ready}>
               <span className="upload-icon"><Upload size={20} /></span>
               <strong>Import media</strong>
-              <small>Browse or drop video, audio, or images</small>
+              <small>Drop video, audio, images, LUTs, or fonts</small>
             </Button>
-            <input ref={input} type="file" accept="video/*,audio/*,image/*,.mkv,.mov,.webm" hidden onChange={(event) => {
+            <input ref={input} type="file" accept="video/*,audio/*,image/*,.mkv,.mov,.webm,.cube,.3dl,.ttf,.otf" hidden onChange={(event) => {
               void importVideo(event.target.files?.[0]);
               event.target.value = '';
             }} />
             <div className="asset-list">
               {project.assets.map((asset) => <div className="asset" key={asset.id}>
-                <div className="asset-thumb" style={{ backgroundImage: `url("${assetUrl(asset.id, asset.kind === 'image' ? 'media' : 'poster')}")` }}>{asset.kind === 'audio' ? <Music size={15} /> : asset.kind === 'image' ? <Image size={15} /> : <Film size={15} />}</div>
-                <div className="asset-info"><strong title={asset.name}>{asset.name}</strong><small>{timecode(asset.frames)}</small></div>
+                <div className="asset-thumb" style={{ backgroundImage: asset.kind === 'image' || asset.kind === 'video' || !asset.kind ? `url("${assetUrl(asset.id, asset.kind === 'image' ? 'media' : 'poster')}")` : undefined }}>{asset.kind === 'audio' ? <Music size={15} /> : asset.kind === 'image' ? <Image size={15} /> : asset.kind === 'font' ? <Captions size={15} /> : asset.kind === 'lut' ? <SlidersHorizontal size={15} /> : <Film size={15} />}</div>
+                <div className="asset-info"><strong title={asset.name}>{asset.name}</strong><small>{asset.kind === 'lut' ? `${asset.extension?.toUpperCase()} LUT` : asset.kind === 'font' ? asset.fontFamily : timecode(asset.frames)}</small></div>
                 {(!asset.kind || asset.kind === 'video') && <button className="icon small-asset-action" aria-label={`Overlay ${asset.name} as B-roll`}
                   title="Add as B-roll overlay" disabled={!total || disabled} onClick={() => addBroll(asset)}><Layers size={15} /></button>}
-                <button className="icon small-asset-action" aria-label={`Add ${asset.name} to timeline`} title="Add to timeline" onClick={() => add(asset)} disabled={disabled}><Plus size={17} /></button>
+                <button className="icon small-asset-action" aria-label={asset.kind === 'font' ? `Apply ${asset.name} to captions` : asset.kind === 'lut' ? `Apply ${asset.name} to clip` : `Add ${asset.name} to timeline`}
+                  title={asset.kind === 'font' || asset.kind === 'lut' ? 'Apply to project' : 'Add to timeline'}
+                  onClick={() => add(asset)} disabled={disabled || (asset.kind === 'lut' && !selected)}><Plus size={17} /></button>
               </div>)}
             </div>
           </div>
@@ -613,7 +634,7 @@ export default function Editor() {
                 preload="auto" onLoadedMetadata={(event) => onReady(event.currentTarget)}
                 onError={() => { setPlaying(false); setError('This media is no longer available. Import it again to continue.'); }}
               /> : <div className="empty-preview"><span><Video size={30} strokeWidth={1.5} /></span><strong>Start with a video</strong><p>Import footage to play and edit it here.</p><Button variant="outline" className="secondary" onClick={() => void chooseMedia()} disabled={disabled || !history.ready}><Plus size={16} /> Import video</Button></div>}
-              {active && <VideoOverlayPreview project={project} frame={frame} playing={playing && !rendered} />}
+              {active && <VideoOverlayPreview project={project} assets={assets} frame={frame} playing={playing && !rendered} />}
               {active && <OverlayFrame {...overlay} frame={Math.min(frame, Math.max(0, total - 1))} />}
             </div>
           </div>
@@ -650,7 +671,7 @@ export default function Editor() {
             <TabsContent value="clip" className="inspector-scroll">
               {selectedLayer ? <LayerInspector key={selectedLayer.id} layer={selectedLayer}
               asset={'assetId' in selectedLayer ? assets.get(selectedLayer.assetId) : undefined} frame={frame} disabled={disabled}
-              change={changeLayer} remove={removeLayer} onBeats={selectedLayer.kind === 'audio' ? () => void beatCuts(selectedLayer) : undefined} />
+              assets={project.assets} change={changeLayer} remove={removeLayer} onBeats={selectedLayer.kind === 'audio' ? () => void beatCuts(selectedLayer) : undefined} />
               : selected && selectedAsset ? <div className="inspector-body">
                 <div className="clip-name"><Film size={17} /><strong title={selectedAsset.name}>{selectedAsset.name}</strong></div>
                 <TrimFields key={`${selected.clip.id}-${selected.clip.inFrame}-${selected.clip.outFrame}`}
@@ -661,7 +682,7 @@ export default function Editor() {
                   <button className="secondary" disabled={selectedIndex <= 0 || disabled} aria-label="Move clip earlier" onClick={() => move(-1)}><ChevronLeft size={17} /> Earlier</button>
                   <button className="secondary" disabled={selectedIndex >= timeline.length - 1 || disabled} aria-label="Move clip later" onClick={() => move(1)}>Later <ChevronRight size={17} /></button>
                 </div>
-                <ClipEffects key={selected.clip.id} clip={selected.clip} disabled={disabled} onChange={changeClip} onFaces={() => void trackFaces()} onBeats={() => void beatCuts()} />
+                <ClipEffects key={selected.clip.id} clip={selected.clip} luts={project.assets.filter((asset) => asset.kind === 'lut')} disabled={disabled} onChange={changeClip} onFaces={() => void trackFaces()} onBeats={() => void beatCuts()} />
               </div> : <div className="inspector-empty"><Film size={26} strokeWidth={1.4} /><p>Select a clip to adjust its timing.</p></div>}
             </TabsContent>
             <TabsContent value="captions" className="inspector-scroll">
@@ -669,7 +690,7 @@ export default function Editor() {
                 google={providers.googleStt} deepseek={providers.deepseek} edit={editProject} seek={seek} run={runJob} />
             </TabsContent>
             <TabsContent value="create" className="inspector-scroll">
-              <CreatePanel disabled={disabled} gemini={providers.gemini} run={runJob} addAsset={add} addLayer={addLayer} />
+              <CreatePanel disabled={disabled} gemini={providers.gemini} run={runJob} addAsset={add} addLayer={addLayer} applyTemplate={chooseTemplate} />
             </TabsContent>
             <TabsContent value="agent" className="inspector-scroll">
               <AgentPanel project={project} options={providers} disabled={disabled} edit={editProject} propose={propose} run={runJob} />

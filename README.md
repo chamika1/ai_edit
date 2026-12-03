@@ -35,6 +35,14 @@ The Electron and browser editors share shadcn/ui components, Radix keyboard and 
 - **Effects.** Track faces with MediaPipe and apply feathered blur or pixelation, optionally to a selected track. Preview privacy effects with **Render preview**. Subject segmentation can blur the background or replace it with black. Auto-reframe crops to the output aspect ratio and can follow a selected face track. Voice cleanup and beat-based splitting use the local media worker.
 - **Export.** MP4, MOV and WebM are available at 720p, 1080p and 4K with 16:9, 9:16 and 1:1 canvases. GIF exports the first 30 seconds at 15 fps. Transparent WebM exports an alpha-channel graphics overlay for reuse in another editor. A source prepared as a 720p proxy is upscaled on higher-resolution exports. Compatible long H.264/AAC sources are rewrapped and retained without a proxy transcode.
 
+## Imported looks, overlays, and fonts
+
+Import individual `.cube` and `.3dl` files into Media. Apply a look to the selected clip or pick the LUT on a timed Effects layer. Use **Render preview** to inspect the custom grade before exporting.
+
+Add an overlay video as B-roll and choose Normal, Screen, Overlay, or Multiply. Non-normal video blends fill the canvas. Adjust opacity to control intensity. For a lightweight effect, add the Film Grain preset without importing a grain clip.
+
+Import `.ttf` or `.otf` files and select them for captions or titles. Missing Sinhala glyphs use the bundled Noto Sans Sinhala fallback. See **Create → Asset sources** for LUTs from IWLTBAP, FreshLUTs and Lutify.me, overlays from Mixkit, ActionVFX and Motion Array, and the font catalogs. Check the license for each download. Extract ZIPs before import. Use **Create → Browse templates** for editable AI Edit titles, lower thirds and reel presets. Premiere Pro, After Effects and DaVinci Resolve project links open the relevant catalogs. To use a vendor animation in AI Edit, render it in its original editor as a ProRes file with alpha or an alpha WebM. Import the result and add it as B-roll. The Normal blend preserves its transparency and places it on the full output canvas by default.
+
 ## Providers and local processing
 
 Set keys in desktop **Provider settings**, which stores them using OS-backed encryption where available. You can also set these environment variables before starting the server.

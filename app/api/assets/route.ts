@@ -1,6 +1,7 @@
 import { createWriteStream } from 'node:fs';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { mediaKind } from '@/lib/asset-types';
 import { saveAsset } from '@/lib/assets.server';
 import { reserveJob } from '@/lib/media.server';
 import { MAX_UPLOAD } from '@/lib/project';
@@ -19,7 +20,7 @@ export async function POST(request: Request) {
     const rawName = request.headers.get('x-file-name') || 'Media';
     const name = decodeURIComponent(rawName).replace(/[\u0000-\u001f/\\]/g, '').slice(0, 160) || 'Media';
     const type = request.headers.get('x-media-kind');
-    const kind = type === 'image' || type === 'audio' ? type : 'video';
+    const kind = type === 'image' || type === 'audio' ? type : mediaKind(name);
     const asset = await saveAsset(name, async (file) => {
       const limit = new Transform({
         transform(chunk, _encoding, callback) {
@@ -32,7 +33,7 @@ export async function POST(request: Request) {
     return Response.json(asset, { status: 201 });
   } catch {
     if (bytes > MAX_UPLOAD) return tooLarge();
-    return Response.json({ error: 'Could not read this media. Try MP4, MOV, WebM, MP3, WAV, PNG, JPEG or WebP.' }, { status: 422 });
+    return Response.json({ error: 'Could not read this media. Try MP4, MOV, WebM, MP3, WAV, PNG, JPEG, WebP, CUBE, 3DL, TTF or OTF.' }, { status: 422 });
   } finally {
     release();
   }

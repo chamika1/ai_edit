@@ -1,6 +1,6 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { sourcePath } from './assets.server';
+import { alphaPath, sourcePath } from './assets.server';
 import { dimensions, encoding, ffmpeg } from './media.server';
 import { type Asset, type Project, FPS, layout, lengthOf } from './project';
 import { type AudioLayer, type VideoLayer, type ExportOptions, type Look, clipBounds, renderSize, seconds } from './studio';
@@ -18,6 +18,7 @@ const looks: Record<Look, string[]> = {
   mono: ['hue=s=0'],
   warm: ['colorbalance=rs=0.10:bs=-0.09:rm=0.04:bm=-0.04'],
   vivid: ['eq=saturation=1.38:contrast=1.08'],
+  grain: ['noise=alls=11:allf=t+u'],
 };
 
 export const outputTypes = {
@@ -54,14 +55,25 @@ async function baseVideo(project: Project, assets: Map<string, Asset>, folder: s
   const inputs: string[] = [];
   const indices = new Map<string, number>();
   const graph: string[] = [];
+  const stagedLuts = new Map<string, string>();
+  async function lutFilter(id: string) {
+    const existing = stagedLuts.get(id);
+    if (existing) return existing;
+    const asset = assets.get(id)!;
+    const filename = `lut-${id}.${asset.extension}`;
+    await copyFile(sourcePath(asset), join(folder, filename));
+    const filter = `lut3d=file=${filename}:interp=tetrahedral`;
+    stagedLuts.set(id, filter);
+    return filter;
+  }
   let inputCount = 0;
 
-  function input(path: string, seek = 0, reuse = true) {
-    const key = `${path}:${seek}`;
+  function input(path: string, seek = 0, reuse = true, decoder?: string) {
+    const key = `${path}:${seek}:${decoder ?? ''}`;
     const existing = indices.get(key);
     if (reuse && existing !== undefined) return existing;
     const index = inputCount++;
-    inputs.push('-threads', '2', ...(seek ? ['-ss', String(seek)] : []), '-i', path);
+    inputs.push('-threads', '2', ...(seek ? ['-ss', String(seek)] : []), ...(decoder ? ['-c:v', decoder] : []), '-i', path);
     indices.set(key, index);
     return index;
   }
@@ -97,7 +109,8 @@ async function baseVideo(project: Project, assets: Map<string, Asset>, folder: s
       visualIn = 0;
       native = false;
     }
-    const treatments = looks[options?.look ?? 'original'];
+    const treatments = [...looks[options?.look ?? 'original']];
+    if (options?.lutId) treatments.push(await lutFilter(options.lutId));
     graph.push(
       `[${visual}:v]${[
         ...(native ? ['fps=30', dimensions] : []),
@@ -132,9 +145,13 @@ async function baseVideo(project: Project, assets: Map<string, Asset>, folder: s
     }
   }
 
-  const videoAdjustments = (project.layers ?? []).filter((layer) => layer.kind === 'adjustment').flatMap((layer) =>
-    looks[layer.look].map((effect) => `${effect}:enable='gte(t,${seconds(layer.start)})*lt(t,${seconds(layer.end)})'`),
-  );
+  const videoAdjustments: string[] = [];
+  for (const layer of project.layers ?? []) {
+    if (layer.kind !== 'adjustment') continue;
+    const filters = [...looks[layer.look]];
+    if (layer.lutId) filters.push(await lutFilter(layer.lutId));
+    videoAdjustments.push(...filters.map((effect) => `${effect}:enable='gte(t,${seconds(layer.start)})*lt(t,${seconds(layer.end)})'`));
+  }
   graph.push(`${items.map((_, index) => `[v${index}][a${index}]`).join('')}concat=n=${items.length}:v=1:a=1[cut][dialogue]`);
   graph.push(`[cut]${['settb=1/30', 'setpts=N', ...videoAdjustments, 'format=yuv420p'].join(',')}[basepicture]`);
   const pipes = (project.layers ?? []).filter((layer): layer is VideoLayer => layer.kind === 'video' && layer.start < frames);
@@ -142,14 +159,25 @@ async function baseVideo(project: Project, assets: Map<string, Asset>, folder: s
   for (const [i, layer] of pipes.entries()) {
     const source = assets.get(layer.assetId)!;
     const seek = Math.floor(layer.inFrame / FPS);
-    const index = input(sourcePath(source), seek);
+    const useAlpha = source.alpha && (!layer.blend || layer.blend === 'normal');
+    const index = useAlpha ? input(alphaPath(source), seek, true, 'libvpx-vp9') : input(sourcePath(source), seek);
     const span = Math.min(frames, layer.end) - layer.start;
     const { x, y, scale, rotation, opacity } = layer.transform;
-    const w = Math.max(2, Math.round(width * .36 * scale / 2) * 2);
-    const h = Math.max(2, Math.round(height * .46 * scale / 2) * 2);
+    const w = Math.max(2, Math.round(width * (layer.fullFrame ? 1 : .36) * scale / 2) * 2);
+    const h = Math.max(2, Math.round(height * (layer.fullFrame ? 1 : .46) * scale / 2) * 2);
     const offset = layer.inFrame - seek * FPS;
+    if (layer.blend && layer.blend !== 'normal') {
+      graph.push(`[${index}:v]${[
+        ...(source.native ? ['fps=30'] : []), `trim=start_frame=${offset}:end_frame=${offset + span}`,
+        'setpts=PTS-STARTPTS', 'fps=30', `scale=${width}:${height}:force_original_aspect_ratio=increase:force_divisible_by=2`,
+        `crop=${width}:${height}`, 'setsar=1', 'format=yuv420p', `tpad=start=${layer.start}`,
+      ].join(',')}[pip${i}]`);
+      graph.push(`${picture}[pip${i}]blend=all_mode=${layer.blend}:all_opacity=${opacity}:repeatlast=0:enable='gte(t,${seconds(layer.start)})*lt(t,${seconds(layer.start + span)})'[composite${i}]`);
+      picture = `[composite${i}]`;
+      continue;
+    }
     graph.push(`[${index}:v]${[
-      ...(source.native ? ['fps=30'] : []),
+      ...(source.native && !useAlpha ? ['fps=30'] : []),
       `trim=start_frame=${offset}:end_frame=${offset + span}`, `setpts=PTS-STARTPTS+${seconds(layer.start)}/TB`,
       `scale=${w}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2`, 'format=rgba',
       `colorchannelmixer=aa=${opacity}`,
@@ -183,14 +211,14 @@ async function baseVideo(project: Project, assets: Map<string, Asset>, folder: s
     graph.push('[dialogue]anull[mix]');
   }
   const output = join(folder, 'base.mp4');
-  await ffmpeg([...inputs, '-filter_complex', graph.join(';'), '-map', '[picture]', '-map', '[mix]', '-r', String(FPS), ...encoding, output]);
+  await ffmpeg([...inputs, '-filter_complex', graph.join(';'), '-map', '[picture]', '-map', '[mix]', '-r', String(FPS), ...encoding, output], folder);
   return output;
 }
 
 async function graphics(project: Project, assets: Map<string, Asset>, folder: string, width: number, height: number, frames: number, segment = 0) {
   const props = overlayProps(project);
   props.cues = props.cues.filter((cue) => cue.start < frames);
-  props.layers = props.layers.filter((layer) => layer.start < frames);
+  props.layers = props.layers.filter((layer) => layer.start < frames).map((layer) => ({ ...layer }));
   if (!props.cues.length && !props.layers.length) return null;
 
   const imageSources: Record<string, string> = {};
@@ -212,9 +240,21 @@ async function graphics(project: Project, assets: Map<string, Asset>, folder: st
     }
     layer.assetId = key;
   }
+  const fontSources: Record<string, string> = {};
+  const fontIds = [...new Set([
+    props.captionFontId, ...props.layers.map((layer) => layer.kind === 'text' ? layer.fontId : undefined),
+  ].filter((id): id is string => Boolean(id)))];
+  for (const id of fontIds) {
+    const font = assets.get(id);
+    if (!font) continue;
+    const data = await readFile(sourcePath(font));
+    imageBytes += data.length;
+    if (imageBytes > 25_000_000) throw new Error('Use fewer or smaller custom fonts and images per export.');
+    fontSources[id] = `data:font/${font.extension};base64,${data.toString('base64')}`;
+  }
   const config = join(folder, `graphics-${segment}.json`);
   const output = join(folder, `graphics-${segment}.webm`);
-  await writeFile(config, JSON.stringify({ ...props, imageSources, frames, width, height }));
+  await writeFile(config, JSON.stringify({ ...props, imageSources, fontSources, frames, width, height }));
   try {
     await runTool(process.execPath, [resolve('scripts/render-overlay.cjs'), config, output], 12 * 60 * 60_000);
   } catch (error) {
@@ -273,14 +313,20 @@ export async function renderTimeline({ project, assets, total }: {
   }
   if (longCaptions) {
     const path = join(folder, 'captions.ass');
-    await writeFile(path, captionAss(props.cues, props.style, width, height));
-    const escaped = (file: string) => file.replaceAll('\\', '/').replaceAll(':', '\\:').replaceAll("'", "'\\''");
-    filters.push(`${source}ass='${escaped(path)}':fontsdir='${escaped(resolve('public/fonts'))}'[captioned]`);
+    const fontFolder = join(folder, 'caption-fonts');
+    await mkdir(fontFolder);
+    for (const name of ['NotoSansSinhala-Regular.ttf', 'NotoSansSinhala-Bold.ttf']) {
+      await copyFile(resolve('public/fonts', name), join(fontFolder, name));
+    }
+    const font = props.captionFontId ? assets.get(props.captionFontId) : undefined;
+    if (font) await copyFile(sourcePath(font), join(fontFolder, `selected.${font.extension}`));
+    await writeFile(path, captionAss(props.cues, props.style, width, height, font?.fontFamily));
+    filters.push(`${source}ass=captions.ass:fontsdir=caption-fonts[captioned]`);
     source = '[captioned]';
   }
   if (options.format === 'gif') {
     filters.push(`${source}fps=15,scale='min(720,iw)':-2,split[ga][gb]`, '[ga]palettegen=stats_mode=diff[p]', '[gb][p]paletteuse[gif]');
-    await ffmpeg([...args, '-filter_complex', filters.join(';'), '-map', '[gif]', '-loop', '0', output]);
+    await ffmpeg([...args, '-filter_complex', filters.join(';'), '-map', '[gif]', '-loop', '0', output], folder);
     return output;
   }
   if (filters.length) args.push('-filter_complex', filters.join(';'));
@@ -290,6 +336,6 @@ export async function renderTimeline({ project, assets, total }: {
   } else {
     args.push(...encoding);
   }
-  await ffmpeg([...args, output]);
+  await ffmpeg([...args, output], folder);
   return output;
 }

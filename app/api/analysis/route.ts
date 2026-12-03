@@ -11,11 +11,12 @@ export async function POST(request: Request) {
     const body = await readJson(request, 4096);
     const asset = await readAsset(String(body.assetId));
     const source = sourcePath(asset);
-    if (body.kind === 'silence' && asset.kind !== 'image') {
+    const hasAudio = !asset.kind || asset.kind === 'video' || asset.kind === 'audio';
+    if (body.kind === 'silence' && hasAudio) {
       const threshold = numberIn(body.threshold, -60, -15) ? body.threshold : -37;
       return Response.json({ ranges: await silence(source, threshold) });
     }
-    if (body.kind === 'beats' && asset.kind !== 'image') return Response.json({ beats: await beats(source) });
+    if (body.kind === 'beats' && hasAudio) return Response.json({ beats: await beats(source) });
     if ((!asset.kind || asset.kind === 'video') && body.kind === 'scenes') return Response.json({ scenes: await scenes(source) });
     if ((!asset.kind || asset.kind === 'video') && body.kind === 'faces') {
       if (body.consent !== true) throw new Error('Confirm permission to process faces in this footage.');

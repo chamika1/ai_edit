@@ -2,7 +2,7 @@ import { type Project, FPS, layout } from './project';
 
 export const ratios = ['16:9', '9:16', '1:1'] as const;
 export const styles = ['outline', 'karaoke', 'pop', 'boxed'] as const;
-export const looks = ['original', 'cinematic', 'mono', 'warm', 'vivid'] as const;
+export const looks = ['original', 'cinematic', 'mono', 'warm', 'vivid', 'grain'] as const;
 export const transitions = ['cut', 'fade', 'slide', 'zoom', 'glitch', 'whip', 'dissolve'] as const;
 export const animations = ['none', 'fade', 'pop', 'rise', 'typewriter'] as const;
 export const formats = ['mp4', 'mov', 'webm', 'gif', 'transparent'] as const;
@@ -56,6 +56,7 @@ export interface FaceBox {
 
 export interface ClipOptions {
   look?: Look;
+  lutId?: string;
   transition?: Transition;
   denoise?: boolean;
   volume?: number;
@@ -77,6 +78,7 @@ export interface TitleLayer extends LayerBase {
   kind: 'text';
   text: string;
   color: string;
+  fontId?: string;
   animation: Animation;
   transform: Transform;
   keys?: Keyframe[];
@@ -91,11 +93,15 @@ export interface ImageLayer extends LayerBase {
   blend?: 'normal' | 'multiply' | 'screen';
 }
 
+export const videoBlends = ['normal', 'screen', 'overlay', 'multiply'] as const;
+
 export interface VideoLayer extends LayerBase {
   kind: 'video';
   assetId: string;
   inFrame: number;
   transform: Transform;
+  blend?: typeof videoBlends[number];
+  fullFrame?: boolean;
 }
 
 export interface AudioLayer extends LayerBase {
@@ -109,6 +115,7 @@ export interface AudioLayer extends LayerBase {
 export interface AdjustmentLayer extends LayerBase {
   kind: 'adjustment';
   look: Look;
+  lutId?: string;
 }
 
 export type Layer = TitleLayer | AudioLayer | ImageLayer | VideoLayer | AdjustmentLayer;

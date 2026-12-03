@@ -6,8 +6,11 @@ import { AudioLines, Captions, Film, ImagePlus, Layers, Sparkles, Type, Wand2 } 
 import { assetUrl, type Asset, type Clip, type Project, FPS, layout, timecode } from '@/lib/project';
 import {
   type Cue, type VideoLayer, type Layer, type LayerKind, type Transcript, type Transform, type TitleLayer,
-  animations, clipBounds, looks, masks, projectCaptions, styles, transformAt, transitions,
+  animations, clipBounds, looks, masks, projectCaptions, styles, transformAt, transitions, videoBlends,
 } from '@/lib/studio';
+import { type TemplateId } from '@/lib/templates';
+import { TemplateLibrary } from './template-library';
+import { AssetSources } from './asset-sources';
 import { Button } from '@/components/ui/button';
 import { singlishToSinhala } from '@/lib/singlish';
 import { captionLabels } from '@/lib/visuals';
@@ -37,8 +40,8 @@ export function download(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 20_000);
 }
 
-export function ClipEffects({ clip, disabled, onChange, onFaces, onBeats }: {
-  clip: Clip; disabled: boolean; onChange: (options: NonNullable<Clip['options']>) => void;
+export function ClipEffects({ clip, luts, disabled, onChange, onFaces, onBeats }: {
+  clip: Clip; luts: Asset[]; disabled: boolean; onChange: (options: NonNullable<Clip['options']>) => void;
   onFaces: () => void; onBeats: () => void;
 }) {
   const [consent, setConsent] = useState(false);
@@ -49,6 +52,10 @@ export function ClipEffects({ clip, disabled, onChange, onFaces, onBeats }: {
     <label>Color preset<select value={options.look ?? 'original'} onChange={(event) => onChange({ look: event.target.value as NonNullable<Clip['options']>['look'] })}>
       {looks.map((look) => <option key={look} value={look}>{pretty(look)}</option>)}
     </select></label>
+    <label>Color LUT<select aria-label="Clip Color LUT" value={options.lutId ?? ''} onChange={(event) => onChange({ lutId: event.target.value || undefined })}>
+      <option value="">None</option>{luts.map((lut) => <option key={lut.id} value={lut.id}>{lut.name}</option>)}
+    </select></label>
+    {options.lutId && <small>Use Render preview to check the LUT.</small>}
     <label>Transition in<select value={options.transition ?? 'cut'} onChange={(event) => onChange({ transition: event.target.value as NonNullable<Clip['options']>['transition'] })}>
       {transitions.map((transition) => <option key={transition} value={transition}>{pretty(transition)}</option>)}
     </select></label>
@@ -78,8 +85,8 @@ export function ClipEffects({ clip, disabled, onChange, onFaces, onBeats }: {
   </fieldset>;
 }
 
-export function LayerInspector({ layer, asset, frame, disabled, change, remove, onBeats }: {
-  layer: Layer; asset?: Asset; frame: number; disabled: boolean; change: (layer: Layer) => void;
+export function LayerInspector({ layer, asset, assets, frame, disabled, change, remove, onBeats }: {
+  layer: Layer; asset?: Asset; assets: Asset[]; frame: number; disabled: boolean; change: (layer: Layer) => void;
   remove: () => void; onBeats?: () => void;
 }) {
   const [error, setError] = useState('');
@@ -117,6 +124,9 @@ export function LayerInspector({ layer, asset, frame, disabled, change, remove, 
       <label>Title text<textarea key={layer.text} defaultValue={layer.text} maxLength={400} onBlur={(event) => {
         if (event.target.value.trim() && event.target.value !== layer.text) change({ ...layer, text: event.target.value });
       }} /></label>
+      <label>Title font<select value={layer.fontId ?? ''} onChange={(event) => change({ ...layer, fontId: event.target.value || undefined })}>
+        <option value="">Studio Sinhala</option>{assets.filter((item) => item.kind === 'font').map((font) => <option key={font.id} value={font.id}>{font.fontFamily || font.name}</option>)}
+      </select></label>
       <label>Color<input type="color" value={layer.color} onChange={(event) => change({ ...layer, color: event.target.value })} /></label>
       <label>Animation<select value={layer.animation} onChange={(event) => change({ ...layer, animation: event.target.value as TitleLayer['animation'] })}>
         {animations.map((animation) => <option key={animation} value={animation}>{pretty(animation)}</option>)}
@@ -130,11 +140,21 @@ export function LayerInspector({ layer, asset, frame, disabled, change, remove, 
         <option value="normal">Normal</option><option value="multiply">Multiply</option><option value="screen">Screen</option>
       </select></label>
     </>}
+    {layer.kind === 'video' && <>
+      <label>Overlay blend<select aria-label="Overlay blend" value={layer.blend ?? 'normal'} onChange={(event) => change({ ...layer, blend: event.target.value as typeof videoBlends[number] })}>
+        {videoBlends.map((blend) => <option key={blend} value={blend}>{pretty(blend)}</option>)}
+      </select></label>
+      {layer.blend && layer.blend !== 'normal' ? <small>This blend fills the output canvas.</small> :
+        <label className="check"><input type="checkbox" checked={Boolean(layer.fullFrame)} onChange={(event) => change({
+          ...layer, fullFrame: event.target.checked, transform: { ...layer.transform, x: 0, y: 0, scale: 1, rotation: 0 },
+        })} /> Full canvas overlay</label>}
+      {asset?.alpha && <small>Transparency is available in Normal blend mode.</small>}
+    </>}
     {current && <>
       {([
         ['x', 'Position X', -90, 90, 1], ['y', 'Position Y', -90, 90, 1], ['scale', 'Scale', .1, 4, .05],
         ['rotation', 'Rotation', -180, 180, 1], ['opacity', 'Opacity', 0, 1, .05],
-      ] as const).map(([key, label, minimum, maximum, step]) =>
+      ] as const).filter(([key]) => layer.kind !== 'video' || !layer.blend || layer.blend === 'normal' || key === 'opacity').map(([key, label, minimum, maximum, step]) =>
         <label key={key}>{label}<input type="range" min={minimum} max={maximum} step={step} value={current[key]} onChange={(event) => updateTransform({ ...current, [key]: Number(event.target.value) })} /></label>,
       )}
       {isVisual && <Button variant="outline" className="secondary" disabled={frame < layer.start || frame >= layer.end || (layer.keys?.length ?? 0) >= 16}
@@ -148,9 +168,15 @@ export function LayerInspector({ layer, asset, frame, disabled, change, remove, 
       <label className="check"><input type="checkbox" checked={Boolean(layer.denoise)} onChange={(event) => change({ ...layer, denoise: event.target.checked })} /> Voice cleanup</label>
       {onBeats && <Button variant="outline" className="secondary" onClick={onBeats}>Split video at music beats</Button>}
     </>}
-    {layer.kind === 'adjustment' && <label>Color preset<select value={layer.look} onChange={(event) => change({ ...layer, look: event.target.value as typeof looks[number] })}>
-      {looks.map((look) => <option key={look} value={look}>{pretty(look)}</option>)}
-    </select></label>}
+    {layer.kind === 'adjustment' && <>
+      <label>Color preset<select value={layer.look} onChange={(event) => change({ ...layer, look: event.target.value as typeof looks[number] })}>
+        {looks.map((look) => <option key={look} value={look}>{pretty(look)}</option>)}
+      </select></label>
+      <label>Color LUT<select value={layer.lutId ?? ''} onChange={(event) => change({ ...layer, lutId: event.target.value || undefined })}>
+        <option value="">None</option>{assets.filter((item) => item.kind === 'lut').map((lut) => <option key={lut.id} value={lut.id}>{lut.name}</option>)}
+      </select></label>
+      {layer.lutId && <small>Use Render preview to check the LUT.</small>}
+    </>}
     <Button variant="outline" className="secondary danger" onClick={remove}>Remove layer</Button>
   </fieldset>;
 }
@@ -246,6 +272,9 @@ export function CaptionsPanel({ project, asset, frame, disabled, claude, google,
     <Button variant="outline" className="secondary" disabled={!project.tracks[0].clips.length} onClick={() => void generate(true)}>Generate for timeline</Button>
     <label>Caption style<select value={project.captionStyle ?? 'outline'} onChange={(event) => edit({ ...project, captionStyle: event.target.value as typeof styles[number] })}>
       {styles.map((style) => <option key={style} value={style}>{captionLabels[style]}</option>)}
+    </select></label>
+    <label>Caption font<select aria-label="Caption font" value={project.captionFontId ?? ''} onChange={(event) => edit({ ...project, captionFontId: event.target.value || undefined })}>
+      <option value="">Studio Sinhala</option>{project.assets.filter((item) => item.kind === 'font').map((font) => <option key={font.id} value={font.id}>{font.fontFamily || font.name}</option>)}
     </select></label>
     <label className="check"><input type="checkbox" checked={project.captionsEnabled !== false} onChange={(event) => edit({ ...project, captionsEnabled: event.target.checked })} /> Show captions</label>
     <Button variant="outline" className="secondary" disabled={!timelineCues.length} onClick={() => {
@@ -384,9 +413,9 @@ export function AgentPanel({ project, options, disabled, edit, propose, run }: {
   </fieldset>;
 }
 
-export function CreatePanel({ disabled, gemini, run, addAsset, addLayer }: {
+export function CreatePanel({ disabled, gemini, run, addAsset, addLayer, applyTemplate }: {
   disabled: boolean; gemini: boolean; run: RunJob;
-  addAsset: (asset: Asset, imported: boolean) => void; addLayer: (kind: 'text' | 'adjustment', footer?: boolean) => void;
+  addAsset: (asset: Asset, imported: boolean) => void; addLayer: (kind: 'text' | 'adjustment', footer?: boolean) => void; applyTemplate: (id: TemplateId) => void;
 }) {
   const [text, setText] = useState('');
   const [voice, setVoice] = useState('Kore');
@@ -404,6 +433,8 @@ export function CreatePanel({ disabled, gemini, run, addAsset, addLayer }: {
     <Button variant="outline" className="secondary" onClick={() => addLayer('text', true)}><Film size={16} /> Add footer / lower third</Button>
     <Button variant="outline" className="secondary" onClick={() => addLayer('adjustment')}><Layers size={16} /> Add adjustment layer</Button>
     {!gemini && <small>Set GEMINI_API_KEY to enable voice and image generation.</small>}
+    <TemplateLibrary disabled={disabled} apply={applyTemplate} />
+    <AssetSources />
     <details open>
       <summary>Gemini voiceover</summary>
       <label>Voiceover script<textarea value={text} onChange={(event) => setText(event.target.value)} maxLength={2500} placeholder="ඔබේ script එක මෙතැන ලියන්න" /></label>
@@ -510,12 +541,12 @@ export function ReelsPanel({ project, selected, settings, disabled, run, propose
 }
 
 
-export function VideoOverlayPreview({ project, frame, playing }: { project: Project; frame: number; playing: boolean }) {
+export function VideoOverlayPreview({ project, assets, frame, playing }: { project: Project; assets: Map<string, Asset>; frame: number; playing: boolean }) {
   return (project.layers ?? []).filter((layer) => layer.kind === 'video' && layer.start <= frame && frame < layer.end).map((layer) =>
-    layer.kind === 'video' && <Pip key={layer.id} layer={layer} frame={frame} playing={playing} />);
+    layer.kind === 'video' && <Pip key={layer.id} layer={layer} alpha={Boolean(assets.get(layer.assetId)?.alpha)} frame={frame} playing={playing} />);
 }
 
-function Pip({ layer, frame, playing }: { layer: VideoLayer; frame: number; playing: boolean }) {
+function Pip({ layer, alpha, frame, playing }: { layer: VideoLayer; alpha: boolean; frame: number; playing: boolean }) {
   const video = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const media = video.current;
@@ -526,11 +557,14 @@ function Pip({ layer, frame, playing }: { layer: VideoLayer; frame: number; play
     else if (media.paused) void media.play().catch(() => undefined);
   }, [layer, frame, playing]);
   const { x, y, scale, rotation, opacity } = layer.transform;
-  return <video ref={video} src={assetUrl(layer.assetId)} muted playsInline preload="metadata" onLoadedMetadata={(event) => {
+  const fullFrameBlend = layer.blend && layer.blend !== 'normal';
+  return <video ref={video} src={assetUrl(layer.assetId, alpha && !fullFrameBlend ? 'alpha' : 'video')} muted playsInline preload="metadata" onLoadedMetadata={(event) => {
     event.currentTarget.currentTime = (layer.inFrame + frame - layer.start) / FPS;
     if (playing) void event.currentTarget.play().catch(() => undefined);
-  }} style={{
-    width: '36%', height: '46%', inset: 'auto', left: `${50 + x}%`, top: `${50 + y}%`, objectFit: 'contain',
+  }} style={fullFrameBlend ? {
+    inset: 0, width: '100%', height: '100%', objectFit: 'cover', mixBlendMode: layer.blend, opacity, pointerEvents: 'none',
+  } : {
+    width: layer.fullFrame ? '100%' : '36%', height: layer.fullFrame ? '100%' : '46%', inset: 'auto', left: `${50 + x}%`, top: `${50 + y}%`, objectFit: 'contain',
     transform: `translate(-50%,-50%) rotate(${rotation}deg) scale(${scale})`, opacity, pointerEvents: 'none',
   }} />;
 }

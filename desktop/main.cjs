@@ -99,7 +99,7 @@ ipcMain.handle('editor:choose-media', async (event) => {
   const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
     properties: ['openFile'],
     filters: [
-      { name: 'Media', extensions: ['mp4', 'mov', 'mkv', 'webm', 'avi', 'm4v', 'mp3', 'wav', 'm4a', 'flac', 'aac', 'ogg', 'png', 'jpg', 'jpeg', 'webp', 'bmp'] },
+      { name: 'Media, LUTs and fonts', extensions: ['mp4', 'mov', 'mkv', 'webm', 'avi', 'm4v', 'mp3', 'wav', 'm4a', 'flac', 'aac', 'ogg', 'png', 'jpg', 'jpeg', 'webp', 'bmp', 'cube', '3dl', 'ttf', 'otf'] },
       { name: 'All files', extensions: ['*'] },
     ],
   });

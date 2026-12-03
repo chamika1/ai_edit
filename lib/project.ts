@@ -9,10 +9,13 @@ export interface Asset {
   id: string;
   name: string;
   frames: number;
-  kind?: 'video' | 'image' | 'audio';
+  kind?: 'video' | 'image' | 'audio' | 'lut' | 'font';
+  extension?: 'cube' | '3dl' | 'ttf' | 'otf';
+  fontFamily?: string;
   width?: number;
   height?: number;
   native?: boolean;
+  alpha?: boolean;
 }
 
 export interface Clip {
@@ -31,6 +34,7 @@ export interface Project {
   transitionSound?: boolean;
   ratio?: Ratio;
   captionStyle?: CaptionStyle;
+  captionFontId?: string;
   captionsEnabled?: boolean;
   transcripts?: Record<string, Transcript>;
   layers?: Layer[];

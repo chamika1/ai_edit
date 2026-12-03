@@ -11,7 +11,7 @@ function safeText(text: string) {
   return text.replace(/[\\{}]/g, (value) => ({ '\\': '＼', '{': '｛', '}': '｝' })[value]!).replace(/\r?\n/g, '\\N');
 }
 
-export function captionAss(cues: Cue[], style: CaptionStyle, width: number, height: number) {
+export function captionAss(cues: Cue[], style: CaptionStyle, width: number, height: number, font = 'Noto Sans Sinhala') {
   const size = Math.round(height * .052);
   const margin = Math.round(height * .09);
   const outline = Math.max(1, Math.round(height * .0055));
@@ -24,7 +24,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
-Style: Caption,Noto Sans Sinhala,${size},&H00FFFFFF,&H004DE6FF,&H00181414,&H33242115,-1,0,0,0,100,100,0,0,${style === 'boxed' ? 3 : 1},${outline},3,2,30,30,${margin},1
+Style: Caption,${font},${size},&H00FFFFFF,&H004DE6FF,&H00181414,&H33242115,-1,0,0,0,100,100,0,0,${style === 'boxed' ? 3 : 1},${outline},3,2,30,30,${margin},1
 
 [Events]
 Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text`;

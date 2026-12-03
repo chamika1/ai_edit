@@ -6,7 +6,8 @@ import { generateImage } from './images.server';
 import { readAsset } from './media.server';
 import { type Project, type Asset, layout, FPS, replaceClips, splitClip, trimClip } from './project';
 import { numberIn, frameIn, validateProject } from './project.server';
-import { cutRanges, defaultTransform, looks, projectCaptions, ratios, styles, transitions, type TitleLayer } from './studio';
+import { cutRanges, defaultTransform, looks, projectCaptions, ratios, styles, transitions, videoBlends, type TitleLayer } from './studio';
+import { applyTemplate, templateIds, type TemplateId } from './templates';
 import { generateVoice } from './voice.server';
 import { languages, transcribeAsset } from './transcription.server';
 
@@ -34,15 +35,15 @@ const editTools = [
     ranges: { type: 'array', minItems: 1, maxItems: 15, items: { type: 'object', properties: { start: numeric, end: numeric }, required: ['start', 'end'], additionalProperties: false } },
   }, ['ranges']),
   tool('add_text', 'Create an animated text layer. A lower third is ideal for a footer or name label.', {
-    text, start: numeric, end: numeric, lowerThird: { type: 'boolean' },
+    text, start: numeric, end: numeric, lowerThird: { type: 'boolean' }, fontAssetId: text,
   }, ['text', 'start', 'end']),
   tool('add_captions', 'Generate missing Whisper transcripts and apply a caption style. Language is auto or ISO 639 code like si.', {
-    style: { enum: styles }, language: text,
+    style: { enum: styles }, language: text, fontAssetId: text,
   }, ['style']),
   tool('remove_silence', 'Remove longer quiet gaps from the current clip sequence. Optional dB threshold.', { threshold: numeric }),
   tool('apply_transition', 'Apply a short transition into one clip or all clips.', { clipId: text, transition: { enum: transitions } }, ['transition']),
   tool('apply_effect', 'Apply a color preset, enable voice denoise, or enable portrait subject reframe.', {
-    clipId: text, look: { enum: looks }, denoise: { type: 'boolean' }, reframe: { type: 'boolean' },
+    clipId: text, look: { enum: looks }, lutAssetId: text, denoise: { type: 'boolean' }, reframe: { type: 'boolean' },
   }),
   tool('set_aspect_ratio', 'Set output ratio for landscape, reels/shorts or square.', { ratio: { enum: ratios } }, ['ratio']),
   tool('remove_fillers', 'Ripple-cut short filler words found in existing word timestamps.'),
@@ -52,6 +53,12 @@ const editTools = [
   tool('generate_voiceover', 'Generate speech using Gemini TTS and place it on an editable audio layer.', {
     script: text, voice: text, start: numeric, direction: text,
   }, ['script', 'start']),
+  tool('apply_template', 'Apply an editable AI Edit preset for a title, lower third or social edit.', {
+    template: { enum: templateIds }, time: numeric,
+  }, ['template', 'time']),
+  tool('add_broll', 'Place uploaded image or video footage above the main edit. Use screen or overlay for imported light leaks and film grain.', {
+    assetId: text, start: numeric, end: numeric, inTime: numeric, blend: { enum: videoBlends },
+  }, ['assetId', 'start', 'end']),
   tool('generate_artwork', 'Use Nano Banana to generate an original B-roll insert or footer artwork and add it as an image layer. Use when relevant to the request. Create text labels with add_text.', {
     prompt: text, start: numeric, end: numeric, lowerThird: { type: 'boolean' },
   }, ['prompt', 'start', 'end']),
@@ -191,6 +198,7 @@ export async function editWithClaude(initial: Project, prompt: string, mode: 'qu
     const entry = layout(project).find(({ clip }) => clip.id === data.clipId);
     if (name === 'get_project_state') return JSON.stringify({
       duration: total / FPS, ratio: project.ratio ?? '16:9',
+      assets: project.assets.slice(0, 100).map(({ id, kind, name, frames }) => ({ id, kind: kind ?? 'video', name, duration: frames / FPS })),
       clips: layout(project).map(({ clip, start, end }) => ({
         id: clip.id, name: project.assets.find((asset) => asset.id === clip.assetId)?.name,
         start: start / FPS, end: end / FPS, in: clip.inFrame / FPS, out: clip.outFrame / FPS,
@@ -225,13 +233,15 @@ export async function editWithClaude(initial: Project, prompt: string, mode: 'qu
     } else if (name === 'add_text' && typeof data.text === 'string') {
       const title: TitleLayer = {
         id: crypto.randomUUID(), kind: 'text', text: data.text.slice(0, 400), start: time(data.start), end: Math.min(total, time(data.end)),
-        color: '#ffffff', animation: 'rise', transform: { ...defaultTransform, y: data.lowerThird ? 24 : 0, scale: data.lowerThird ? .7 : 1 },
+        color: '#ffffff', fontId: typeof data.fontAssetId === 'string' ? data.fontAssetId : undefined, animation: 'rise', transform: { ...defaultTransform, y: data.lowerThird ? 24 : 0, scale: data.lowerThird ? .7 : 1 },
       };
       project = { ...project, layers: [...(project.layers ?? []), title] };
     } else if (name === 'add_captions' && styles.includes(data.style as typeof styles[number])) {
       const language = typeof data.language === 'string' && languages.test(data.language) ? data.language : 'auto';
       await ensureCaptions(language);
-      project = { ...project, captionStyle: data.style as Project['captionStyle'], captionsEnabled: true };
+      project = { ...project, captionStyle: data.style as Project['captionStyle'], captionsEnabled: true,
+        ...(typeof data.fontAssetId === 'string' ? { captionFontId: data.fontAssetId } : {}),
+      };
     } else if (name === 'remove_silence') {
       project = await removeSilence(project, numberIn(data.threshold, -60, -15) ? data.threshold as number : -37);
     } else if (name === 'remove_fillers') {
@@ -258,9 +268,27 @@ export async function editWithClaude(initial: Project, prompt: string, mode: 'qu
     } else if (name === 'apply_effect') {
       changeClips({
         ...(looks.includes(data.look as typeof looks[number]) ? { look: data.look as typeof looks[number] } : {}),
+        ...(typeof data.lutAssetId === 'string' ? { lutId: data.lutAssetId } : {}),
         ...(typeof data.denoise === 'boolean' ? { denoise: data.denoise } : {}),
         ...(typeof data.reframe === 'boolean' ? { reframe: data.reframe } : {}),
       });
+    } else if (name === 'apply_template' && templateIds.includes(data.template as TemplateId)) {
+      const next = applyTemplate(project, data.template as TemplateId, time(data.time), crypto.randomUUID());
+      if (next === project) throw new Error('The template needs a video and enough room for its layers.');
+      project = next;
+    } else if (name === 'add_broll' && typeof data.assetId === 'string') {
+      const asset = project.assets.find((item) => item.id === data.assetId);
+      if (!asset || (asset.kind && asset.kind !== 'video' && asset.kind !== 'image')) throw new Error('Choose an uploaded image or video.');
+      const start = time(data.start);
+      const inFrame = data.inTime === undefined ? 0 : time(data.inTime);
+      const end = Math.min(total, time(data.end), asset.kind === 'image' ? total : start + asset.frames - inFrame);
+      if (end <= start) throw new Error('Choose a valid B-roll interval within the timeline and media.');
+      const layer = { id: crypto.randomUUID(), assetId: asset.id, start, end, transform: { ...defaultTransform, scale: asset.alpha ? 1 : 2.6 } };
+      project = { ...project, layers: [...(project.layers ?? []), asset.kind === 'image'
+        ? { ...layer, kind: 'image' } :
+        { ...layer, kind: 'video', inFrame, fullFrame: asset.alpha || undefined, blend: videoBlends.includes(data.blend as typeof videoBlends[number])
+          ? data.blend as typeof videoBlends[number] : 'normal' },
+      ] };
     } else if (name === 'generate_artwork' && typeof data.prompt === 'string') {
       const start = time(data.start);
       const end = Math.min(total, time(data.end));

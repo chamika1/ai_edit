@@ -1,11 +1,12 @@
 import type { CSSProperties } from 'react';
+import { fontStack } from './studio-fonts';
 import { assetUrl, type Project } from './project';
 import { projectCaptions, transformAt, type Cue, type ImageLayer, type TitleLayer, type CaptionStyle } from './studio';
 
 export type VisualLayer = ImageLayer | TitleLayer;
 export const captionLabels = { outline: 'Bold Outline', karaoke: 'Karaoke', pop: 'Word Pop', boxed: 'Soft Box' };
 
-function Caption({ cue, style, frame }: { cue: Cue; style: CaptionStyle; frame: number }) {
+function Caption({ cue, style, frame, fontId }: { cue: Cue; style: CaptionStyle; frame: number; fontId?: string }) {
   const words = cue.words ?? cue.text.split(/\s+/).map((text, index, all) => ({
     text, start: cue.start + (cue.end - cue.start) * index / all.length,
     end: cue.start + (cue.end - cue.start) * (index + 1) / all.length,
@@ -13,7 +14,7 @@ function Caption({ cue, style, frame }: { cue: Cue; style: CaptionStyle; frame: 
   const current = words.findIndex((word) => word.start <= frame && frame < word.end);
   const common: CSSProperties = {
     position: 'absolute', left: '6%', right: '6%', bottom: '9%', textAlign: 'center',
-    fontSize: '5.2cqh', lineHeight: 1.42, fontWeight: 800, color: '#fff',
+    fontFamily: fontStack(fontId), fontSize: '5.2cqh', lineHeight: 1.42, fontWeight: 800, color: '#fff',
     textShadow: '0 .32cqh .6cqh #000', paintOrder: 'stroke fill', overflowWrap: 'anywhere',
     WebkitTextStroke: style === 'boxed' ? undefined : '.55cqh #141418',
   };
@@ -55,7 +56,7 @@ function VisualItem({ layer, frame, imageSources }: { layer: VisualLayer; frame:
 
   return <div style={{
     ...style, width: '85%', textAlign: 'center', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', color: layer.color,
-    fontSize: '7.1cqh', lineHeight: 1.22, fontWeight: 800, letterSpacing: '-.02em', textShadow: '0 .3cqh .9cqh #0009',
+    fontFamily: fontStack(layer.fontId), fontSize: '7.1cqh', lineHeight: 1.22, fontWeight: 800, letterSpacing: '-.02em', textShadow: '0 .3cqh .9cqh #0009',
   }}>{text}</div>;
 }
 
@@ -63,6 +64,7 @@ export interface OverlayProps {
   cues: Cue[];
   layers: VisualLayer[];
   style: CaptionStyle;
+  captionFontId?: string;
   imageSources?: Record<string, string>;
 }
 
@@ -70,16 +72,16 @@ export function overlayProps(project: Project): OverlayProps {
   return {
     cues: projectCaptions(project),
     layers: (project.layers ?? []).filter((layer): layer is VisualLayer => layer.kind === 'text' || layer.kind === 'image'),
-    style: project.captionStyle ?? 'outline',
+    style: project.captionStyle ?? 'outline', captionFontId: project.captionFontId,
   };
 }
 
-export function OverlayFrame({ cues, layers, style, imageSources, frame }: OverlayProps & { frame: number }) {
+export function OverlayFrame({ cues, layers, style, captionFontId, imageSources, frame }: OverlayProps & { frame: number }) {
   const cue = cues.findLast((entry) => entry.start <= frame && frame < entry.end);
   return <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', containerType: 'size', fontFamily: 'Studio Sinhala, sans-serif', overflow: 'hidden' }}>
     {layers.filter((layer) => layer.start <= frame && frame < layer.end).map((layer) =>
       <VisualItem key={layer.id} layer={layer} frame={frame} imageSources={imageSources} />,
     )}
-    {cue && <Caption cue={cue} style={style} frame={frame} />}
+    {cue && <Caption cue={cue} style={style} frame={frame} fontId={captionFontId} />}
   </div>;
 }

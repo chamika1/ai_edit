@@ -30,7 +30,7 @@ export async function transcribeFile(file: string, frames: number, language: str
 }
 
 export async function transcribeAsset(asset: Asset, language: string, hint: string, preference: 'auto' | 'google' | 'whisper' = 'auto'): Promise<Transcript> {
-  if (asset.kind === 'image') throw new Error('Select a video or audio asset.');
+  if (asset.kind && asset.kind !== 'video' && asset.kind !== 'audio') throw new Error('Select a video or audio asset.');
   const provider = preference === 'google' || (preference === 'auto' && language === 'si' && googleSpeechReady())
     ? 'google' : 'whisper';
   if (provider === 'google' && language !== 'si') throw new Error('Use code si for the Google Sinhala model, or use Whisper.');

@@ -1,6 +1,6 @@
 import { readAsset } from './media.server';
 import { type Asset, type Project, MAX_CLIPS, MAX_FRAMES, layout } from './project';
-import { animations, looks, masks, ratios, styles, transitions } from './studio';
+import { animations, looks, masks, ratios, styles, transitions, videoBlends } from './studio';
 
 export function numberIn(value: unknown, low: number, high: number) {
   return typeof value === 'number' && Number.isFinite(value) && value >= low && value <= high;
@@ -42,6 +42,7 @@ export async function validateProject(value: unknown): Promise<{ project: Projec
     return asset;
   }
 
+  if (raw.captionFontId !== undefined) check((await load(raw.captionFontId)).kind === 'font', 'Invalid caption font.');
   for (const clip of clips) {
     check(clip && stringIn(clip.id, 100) && !ids.has(clip.id), 'Invalid or duplicate clip ID.');
     ids.add(clip.id);
@@ -50,6 +51,7 @@ export async function validateProject(value: unknown): Promise<{ project: Projec
     check(frameIn(clip.inFrame, 0, asset.frames - 1) && frameIn(clip.outFrame, clip.inFrame + 1, asset.frames), 'A cut is outside its source.');
     const options = clip.options;
     if (!options) continue;
+    if (options.lutId !== undefined) check((await load(options.lutId)).kind === 'lut', 'Invalid clip LUT.');
     check(options.look === undefined || looks.includes(options.look), 'Invalid color preset.');
     check(options.transition === undefined || transitions.includes(options.transition), 'Invalid transition.');
     check(options.volume === undefined || numberIn(options.volume, 0, 2), 'Invalid clip volume.');
@@ -86,9 +88,11 @@ export async function validateProject(value: unknown): Promise<{ project: Projec
         check((!asset.kind || asset.kind === 'video') && transformValid(layer.transform)
           && frameIn(layer.inFrame, 0, asset.frames - 1)
           && layer.inFrame + layer.end - layer.start <= asset.frames, 'Invalid video overlay.');
+        check(layer.blend === undefined || videoBlends.includes(layer.blend), 'Invalid video blend mode.');
         break;
       }
       case 'text':
+        if (layer.fontId !== undefined) check((await load(layer.fontId)).kind === 'font', 'Invalid title font.');
         check(stringIn(layer.text, 400) && /^#[\da-f]{6}$/i.test(layer.color) && animations.includes(layer.animation), 'Invalid title.');
         break;
       case 'image':
@@ -103,6 +107,7 @@ export async function validateProject(value: unknown): Promise<{ project: Projec
         break;
       }
       case 'adjustment':
+        if (layer.lutId !== undefined) check((await load(layer.lutId)).kind === 'lut', 'Invalid adjustment LUT.');
         check(looks.includes(layer.look), 'Invalid adjustment layer.');
         break;
       default:

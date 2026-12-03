@@ -8,6 +8,7 @@ import {
   type Cue, type VideoLayer, type Layer, type LayerKind, type Transcript, type Transform, type TitleLayer,
   animations, clipBounds, looks, masks, projectCaptions, styles, transformAt, transitions,
 } from '@/lib/studio';
+import { Button } from '@/components/ui/button';
 import { singlishToSinhala } from '@/lib/singlish';
 import { captionLabels } from '@/lib/visuals';
 
@@ -60,7 +61,7 @@ export function ClipEffects({ clip, disabled, onChange, onFaces, onBeats }: {
       <option value="keep">Keep</option><option value="blur">Blur background</option><option value="remove">Replace with black</option>
     </select></label>
     <label className="check"><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} /> I have permission to process faces</label>
-    <button className="secondary" disabled={!consent} onClick={onFaces}>Track faces</button>
+    <Button variant="outline" className="secondary" disabled={!consent} onClick={onFaces}>Track faces</Button>
     {options.faces && <small>{ids.length ? `${ids.length} face tracks found` : 'No frontal faces detected'}</small>}
     {!!ids.length && <>
       <label>Face effect<select value={options.blur ?? 'off'} onChange={(event) => onChange({ blur: event.target.value === 'off' ? undefined : event.target.value as 'blur' | 'pixelate' })}>
@@ -73,7 +74,7 @@ export function ClipEffects({ clip, disabled, onChange, onFaces, onBeats }: {
         <option value="auto">First detected face</option>{ids.map((id) => <option key={id} value={id}>Face {id}</option>)}
       </select></label>
     </>}
-    <button className="secondary" onClick={onBeats}>Split at audio beats</button>
+    <Button variant="outline" className="secondary" onClick={onBeats}>Split at audio beats</Button>
   </fieldset>;
 }
 
@@ -136,21 +137,21 @@ export function LayerInspector({ layer, asset, frame, disabled, change, remove, 
       ] as const).map(([key, label, minimum, maximum, step]) =>
         <label key={key}>{label}<input type="range" min={minimum} max={maximum} step={step} value={current[key]} onChange={(event) => updateTransform({ ...current, [key]: Number(event.target.value) })} /></label>,
       )}
-      {isVisual && <button className="secondary" disabled={frame < layer.start || frame >= layer.end || (layer.keys?.length ?? 0) >= 16}
+      {isVisual && <Button variant="outline" className="secondary" disabled={frame < layer.start || frame >= layer.end || (layer.keys?.length ?? 0) >= 16}
         onClick={() => change({ ...layer, keys: [...(layer.keys ?? []).filter((key) => key.frame !== frame), { frame, ...current }].sort((a, b) => a.frame - b.frame) })}>
         Set keyframe at playhead
-      </button>}
-      {isVisual && !!layer.keys?.length && <button className="secondary" onClick={() => change({ ...layer, keys: undefined })}>Clear keyframes ({layer.keys.length})</button>}
+      </Button>}
+      {isVisual && !!layer.keys?.length && <Button variant="outline" className="secondary" onClick={() => change({ ...layer, keys: undefined })}>Clear keyframes ({layer.keys.length})</Button>}
     </>}
     {layer.kind === 'audio' && <>
       <label>Volume<input type="range" min="0" max="1" step=".05" value={layer.volume} onChange={(event) => change({ ...layer, volume: Number(event.target.value) })} /></label>
       <label className="check"><input type="checkbox" checked={Boolean(layer.denoise)} onChange={(event) => change({ ...layer, denoise: event.target.checked })} /> Voice cleanup</label>
-      {onBeats && <button className="secondary" onClick={onBeats}>Split video at music beats</button>}
+      {onBeats && <Button variant="outline" className="secondary" onClick={onBeats}>Split video at music beats</Button>}
     </>}
     {layer.kind === 'adjustment' && <label>Color preset<select value={layer.look} onChange={(event) => change({ ...layer, look: event.target.value as typeof looks[number] })}>
       {looks.map((look) => <option key={look} value={look}>{pretty(look)}</option>)}
     </select></label>}
-    <button className="secondary danger" onClick={remove}>Remove layer</button>
+    <Button variant="outline" className="secondary danger" onClick={remove}>Remove layer</Button>
   </fieldset>;
 }
 
@@ -241,31 +242,31 @@ export function CaptionsPanel({ project, asset, frame, disabled, claude, google,
     </label>
     <label className="check"><input type="checkbox" checked={polish && deepseek} disabled={!deepseek}
       onChange={(event) => setPolish(event.target.checked)} /> Polish Sinhala automatically with DeepSeek</label>
-    <button className="primary subsection-primary" disabled={!asset} onClick={() => void generate(false)}>Generate for clip</button>
-    <button className="secondary" disabled={!project.tracks[0].clips.length} onClick={() => void generate(true)}>Generate for timeline</button>
+    <Button variant="default" className="primary subsection-primary" disabled={!asset} onClick={() => void generate(false)}>Generate for clip</Button>
+    <Button variant="outline" className="secondary" disabled={!project.tracks[0].clips.length} onClick={() => void generate(true)}>Generate for timeline</Button>
     <label>Caption style<select value={project.captionStyle ?? 'outline'} onChange={(event) => edit({ ...project, captionStyle: event.target.value as typeof styles[number] })}>
       {styles.map((style) => <option key={style} value={style}>{captionLabels[style]}</option>)}
     </select></label>
     <label className="check"><input type="checkbox" checked={project.captionsEnabled !== false} onChange={(event) => edit({ ...project, captionsEnabled: event.target.checked })} /> Show captions</label>
-    <button className="secondary" disabled={!timelineCues.length} onClick={() => {
+    <Button variant="outline" className="secondary" disabled={!timelineCues.length} onClick={() => {
       const srt = timelineCues.map((cue, index) => `${index + 1}\n${srtTime(cue.start)} --> ${srtTime(cue.end)}\n${cue.text}`).join('\n\n');
       download(new Blob([srt + '\n'], { type: 'application/x-subrip;charset=utf-8' }), 'ai-edit-captions.srt');
-    }}>Download SRT</button>
-    {asset && <button className="secondary" onClick={() => {
+    }}>Download SRT</Button>
+    {asset && <Button variant="outline" className="secondary" onClick={() => {
       const entry = layout(project).find(({ clip, start, end }) => clip.assetId === asset.id && start <= frame && frame < end);
       const start = entry ? entry.clip.inFrame + frame - entry.start : 0;
       const id = crypto.randomUUID();
       store({ language, cues: [...cues, { id, text: 'සිංහල කැප්ෂන්', start, end: Math.min(asset.frames, start + 75) }].sort((a, b) => a.start - b.start) });
       setSelectedCue(id);
-    }}>Add caption manually</button>}
+    }}>Add caption manually</Button>}
     {!!cues.length && <>
       {transcript?.polished && <small>Mixed Sinhala / English · polished</small>}
       {transcript?.polishWarning && <small className="field-error">{transcript.polishWarning}</small>}
       {transcript?.provider && <small>{transcript.provider === 'google' ? 'Google Speech-to-Text · Sinhala' : 'Local Whisper'} · {cues.length} captions</small>}
       {pageCount > 1 && <div className="two-actions">
-        <button className="secondary" disabled={pageIndex === 0} onClick={() => setPage(pageIndex - 1)}>Previous</button>
+        <Button variant="outline" className="secondary" disabled={pageIndex === 0} onClick={() => setPage(pageIndex - 1)}>Previous</Button>
         <small>{pageIndex + 1} / {pageCount}</small>
-        <button className="secondary" disabled={pageIndex + 1 >= pageCount} onClick={() => setPage(pageIndex + 1)}>Next</button>
+        <Button variant="outline" className="secondary" disabled={pageIndex + 1 >= pageCount} onClick={() => setPage(pageIndex + 1)}>Next</Button>
       </div>}
       <label>Edit a line<select aria-label="Caption line" value={current?.id ?? ''} onChange={(event) => {
         const cue = cues.find((item) => item.id === event.target.value); if (cue) jump(cue);
@@ -278,10 +279,10 @@ export function CaptionsPanel({ project, asset, frame, disabled, claude, google,
       {current && transcript && asset && <CueFields key={`${current.id}-${current.text}-${current.start}-${current.end}`} cue={current} limit={asset.frames} typing={typing} save={(cue) => {
         store({ ...transcript, cues: cues.map((item) => item.id === cue.id ? cue : item).sort((a, b) => a.start - b.start) });
       }} remove={() => store({ ...transcript, cues: cues.filter((item) => item.id !== current.id) })} />}
-      <button className="secondary" disabled={!deepseek} onClick={() => void rewrite('polish')}>Polish with DeepSeek</button>
+      <Button variant="outline" className="secondary" disabled={!deepseek} onClick={() => void rewrite('polish')}>Polish with DeepSeek</Button>
       {!deepseek && <small>Configure DeepSeek in provider settings to polish caption text.</small>}
       <label>Translate to<input value={target} maxLength={80} onChange={(event) => setTarget(event.target.value)} /></label>
-      <button className="secondary" disabled={!claude || !target.trim()} onClick={() => void rewrite('translate')}>Translate captions</button>
+      <Button variant="outline" className="secondary" disabled={!claude || !target.trim()} onClick={() => void rewrite('translate')}>Translate captions</Button>
     </>}
   </fieldset>;
 }
@@ -322,9 +323,9 @@ function CueFields({ cue, limit, typing, save, remove }: {
       <label>In (s)<input type="number" value={start} onChange={(event) => setStart(event.target.value)} /></label>
       <label>Out (s)<input type="number" value={end} onChange={(event) => setEnd(event.target.value)} /></label>
     </div>
-    <button className="secondary" disabled={!text.trim() || !start || !end || a < 0 || b > limit || b <= a}
-      onClick={() => save({ ...cue, text: text.trim(), start: a, end: b, words: text.trim() === cue.text && a === cue.start && b === cue.end ? cue.words : undefined })}>Save caption</button>
-    <button className="secondary danger" onClick={remove}>Delete caption</button>
+    <Button variant="outline" className="secondary" disabled={!text.trim() || !start || !end || a < 0 || b > limit || b <= a}
+      onClick={() => save({ ...cue, text: text.trim(), start: a, end: b, words: text.trim() === cue.text && a === cue.start && b === cue.end ? cue.words : undefined })}>Save caption</Button>
+    <Button variant="outline" className="secondary danger" onClick={remove}>Delete caption</Button>
   </div>;
 }
 
@@ -366,9 +367,9 @@ export function AgentPanel({ project, options, disabled, edit, propose, run }: {
     <label>Editing request<textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={1800}
       placeholder="Make a vertical reel. Cut pauses, use bold captions, add an opening title." /></label>
     <label className="check"><input type="checkbox" checked={facePermission} onChange={(event) => setFacePermission(event.target.checked)} /> Allow face tracking if requested</label>
-    <button className="primary subsection-primary" disabled={!hasVideo || !prompt.trim() || !options.claude} onClick={() => void request()}><Sparkles size={15} /> Run Claude</button>
-    <div className="two-actions"><button className="secondary" disabled={!hasVideo} onClick={() => void request('silence')}>Cut silence</button>
-      <button className="secondary" disabled={!hasVideo || !Object.keys(project.transcripts ?? {}).length} onClick={() => void request('fillers')}>Cut fillers</button></div>
+    <Button variant="default" className="primary subsection-primary" disabled={!hasVideo || !prompt.trim() || !options.claude} onClick={() => void request()}><Sparkles size={15} /> Run Claude</Button>
+    <div className="two-actions"><Button variant="outline" className="secondary" disabled={!hasVideo} onClick={() => void request('silence')}>Cut silence</Button>
+      <Button variant="outline" className="secondary" disabled={!hasVideo || !Object.keys(project.transcripts ?? {}).length} onClick={() => void request('fillers')}>Cut fillers</Button></div>
     <label>Golden line<textarea maxLength={1500} value={style} placeholder="Describe your pacing, type, colors, and transitions."
       onChange={(event) => setStyle(event.target.value)} onBlur={() => { if (style !== (project.goldenLine ?? '')) edit({ ...project, goldenLine: style }); }} /></label>
     <details>
@@ -378,7 +379,7 @@ export function AgentPanel({ project, options, disabled, edit, propose, run }: {
       </select></label>
       {options.references && <label>YouTube links<textarea value={links} onChange={(event) => setLinks(event.target.value)} placeholder="One permitted link per line" /></label>}
       <label className="check"><input type="checkbox" checked={permission} onChange={(event) => setPermission(event.target.checked)} /> I have permission to analyze these references</label>
-      <button className="secondary" disabled={!options.claude || !permission || (!ids.length && !links.trim())} onClick={() => void learn()}>Learn style</button>
+      <Button variant="outline" className="secondary" disabled={!options.claude || !permission || (!ids.length && !links.trim())} onClick={() => void learn()}>Learn style</Button>
     </details>
   </fieldset>;
 }
@@ -399,9 +400,9 @@ export function CreatePanel({ disabled, gemini, run, addAsset, addLayer }: {
   }
   return <fieldset className="studio-form" disabled={disabled}>
     <legend><Wand2 size={16} /> Create</legend>
-    <button className="secondary" onClick={() => addLayer('text')}><Type size={16} /> Add title</button>
-    <button className="secondary" onClick={() => addLayer('text', true)}><Film size={16} /> Add footer / lower third</button>
-    <button className="secondary" onClick={() => addLayer('adjustment')}><Layers size={16} /> Add adjustment layer</button>
+    <Button variant="outline" className="secondary" onClick={() => addLayer('text')}><Type size={16} /> Add title</Button>
+    <Button variant="outline" className="secondary" onClick={() => addLayer('text', true)}><Film size={16} /> Add footer / lower third</Button>
+    <Button variant="outline" className="secondary" onClick={() => addLayer('adjustment')}><Layers size={16} /> Add adjustment layer</Button>
     {!gemini && <small>Set GEMINI_API_KEY to enable voice and image generation.</small>}
     <details open>
       <summary>Gemini voiceover</summary>
@@ -410,13 +411,13 @@ export function CreatePanel({ disabled, gemini, run, addAsset, addLayer }: {
         {['Kore', 'Puck', 'Charon', 'Aoede', 'Zephyr', 'Leda', 'Orus'].map((name) => <option key={name}>{name}</option>)}
       </select></label>
       <label>Delivery<input value={direction} maxLength={250} placeholder="Warm, energetic, conversational" onChange={(event) => setDirection(event.target.value)} /></label>
-      <button className="secondary" disabled={!gemini || !text.trim()} onClick={() => void create(false)}>Generate voiceover</button>
+      <Button variant="outline" className="secondary" disabled={!gemini || !text.trim()} onClick={() => void create(false)}>Generate voiceover</Button>
     </details>
     <details>
       <summary>Nano Banana artwork</summary>
       <label>Artwork prompt<textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={1500} placeholder="Describe a B-roll image or footer graphic" /></label>
       <label>Image ratio<select value={ratio} onChange={(event) => setRatio(event.target.value)}><option>16:9</option><option>9:16</option><option>1:1</option></select></label>
-      <button className="secondary" disabled={!gemini || !prompt.trim()} onClick={() => void create(true)}>Generate image</button>
+      <Button variant="outline" className="secondary" disabled={!gemini || !prompt.trim()} onClick={() => void create(true)}>Generate image</Button>
     </details>
   </fieldset>;
 }
@@ -501,10 +502,10 @@ export function ReelsPanel({ project, selected, settings, disabled, run, propose
     <label>Highlight preference<textarea value={notes} onChange={(event) => setNotes(event.target.value)} maxLength={800}
       placeholder="Focus on the reveal and the strongest reaction." /></label>
     <label className="check"><input type="checkbox" checked={direct && settings.claude} disabled={!settings.claude} onChange={(event) => setDirect(event.target.checked)} /> Choose the hook with Claude</label>
-    <button className="primary subsection-primary" onClick={() => void make()}
+    <Button variant="default" className="primary subsection-primary" onClick={() => void make()}
       disabled={(mode === 'link' ? !link.trim() || !allowed : !assetId) || Number(duration) < 5 || Number(duration) > 180}>
       <Sparkles size={15} /> Create reel draft
-    </button>
+    </Button>
   </fieldset>;
 }
 

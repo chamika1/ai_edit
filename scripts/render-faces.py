@@ -15,7 +15,7 @@ start, end = settings["start"], settings["end"]
 selected = settings.get("ids")
 background = settings.get("background")
 segmenter = None
-alpha = None
+subject_mask = None
 if background:
     import mediapipe as mp
     segmenter = mp.tasks.vision.ImageSegmenter.create_from_options(mp.tasks.vision.ImageSegmenterOptions(
@@ -31,25 +31,28 @@ for samples in tracks.values():
     samples.sort(key=lambda sample: sample["frame"])
 indexed = [([sample["frame"] for sample in samples], samples) for samples in tracks.values()]
 
+cv2.setNumThreads(2)
 capture = cv2.VideoCapture(source)
 capture.set(cv2.CAP_PROP_POS_FRAMES, start)
 writer = cv2.VideoWriter(output, cv2.VideoWriter_fourcc(*"mp4v"), 30, (1280, 720))
 if not writer.isOpened():
     raise RuntimeError("Failed to create face-effect video")
 
+written = 0
 for frame in range(start, end):
     ok, image = capture.read()
     if not ok:
         break
     if segmenter is not None:
-        if alpha is None or (frame - start) % 2 == 0:
+        if subject_mask is None or (frame - start) % 2 == 0:
             small = cv2.resize(image, (320, 180), interpolation=cv2.INTER_AREA)
             rgb = mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(small, cv2.COLOR_BGR2RGB))
-            mask = segmenter.segment_for_video(rgb, frame * 1000 // 30).confidence_masks[-1].numpy_view()
+            segmentation = segmenter.segment_for_video(rgb, frame * 1000 // 30)
+            mask = segmentation.confidence_masks[-1].numpy_view()
             updated = cv2.resize(np.clip((mask - .35) / .4, 0, 1), (1280, 720))[:, :, None]
-            alpha = updated if alpha is None else updated * .82 + alpha * .18
+            subject_mask = updated if subject_mask is None else updated * .82 + subject_mask * .18
         replacement = cv2.GaussianBlur(image, (0, 0), 15) if background == "blur" else 0
-        image = np.round(image * alpha + replacement * (1 - alpha)).astype(np.uint8)
+        image = np.round(image * subject_mask + replacement * (1 - subject_mask)).astype(np.uint8)
     for times, samples in indexed:
         index = bisect.bisect_right(times, frame)
         left = samples[max(0, index - 1)]
@@ -77,8 +80,12 @@ for frame in range(start, end):
         cv2.ellipse(mask, (width // 2, height // 2), (round(width * .45), round(height * .45)), 0, 0, 360, 1, -1)
         mask = cv2.GaussianBlur(mask, (0, 0), max(1, min(width, height) * .045))[:, :, None]
         area[:] = np.round(area * (1 - mask) + effect * mask).astype(np.uint8)
+    writer.write(image)
+    written += 1
 
 if segmenter is not None:
     segmenter.close()
 writer.release()
 capture.release()
+if written != end - start:
+    raise RuntimeError(f"Processed {written} video frames, expected {end - start}")

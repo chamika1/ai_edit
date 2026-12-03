@@ -5,6 +5,7 @@ import {
   Clapperboard, Download, Film, FolderOpen, Maximize, Pause, Play,
   Plus, Redo2, Scissors, SkipBack, SkipForward, Trash2, Undo2, Upload, Video,
   Volume2, VolumeX, Minus, ChevronLeft, ChevronRight, X, Captions, Layers, Sparkles, Wand2, Music, Image,
+  ChevronDown, LoaderCircle, MonitorPlay, SlidersHorizontal, AlertCircle,
 } from 'lucide-react';
 import {
   type Asset, type Clip, type Project, assetUrl, emptyProject, FPS, layout, lengthOf, makeClip,
@@ -15,6 +16,14 @@ import { AgentPanel, AudioPreview, CaptionsPanel, ClipEffects, CreatePanel, Laye
 import { clipBounds, defaultExport, defaultTransform, formats, layerKinds, projectCaptions, ratios, type ExportOptions, type FaceBox, type Layer } from '@/lib/studio';
 import { OverlayFrame, overlayProps } from '@/lib/visuals';
 import { browserLoad, browserSave } from '@/lib/storage';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Slider } from '@/components/ui/slider';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { ProjectName, ToolButton, WorkspaceMode } from './editor-controls';
 
 declare global {
   interface Window {
@@ -23,6 +32,14 @@ declare global {
 }
 
 const key = 'ai-edit-project-v1';
+const editorTabs = [
+  { value: 'clip', label: 'Inspector', short: 'Clip', icon: Layers },
+  { value: 'captions', label: 'Captions', short: 'Captions', icon: Captions },
+  { value: 'create', label: 'Create', short: 'Create', icon: Wand2 },
+  { value: 'agent', label: 'Agent', short: 'Agent', icon: Sparkles },
+  { value: 'reels', label: 'Smart Reels', short: 'Reels', icon: Film },
+] as const;
+type EditorTab = typeof editorTabs[number]['value'];
 type History = { past: Project[]; current: Project; future: Project[] };
 
 function useProject() {
@@ -74,7 +91,7 @@ export default function Editor() {
   const history = useProject();
   const [draft, setDraft] = useState<Proposal>();
   const project = draft?.changed ? draft.project : history.current;
-  const [tab, setTab] = useState<'clip' | 'captions' | 'create' | 'agent' | 'reels'>('clip');
+  const [tab, setTab] = useState<EditorTab>('clip');
   const [layerId, setLayerId] = useState('');
   const [providers, setProviders] = useState<Settings>({ claude: false, gemini: false, references: false, googleStt: false, deepseek: false });
   const [exportOptions, setExportOptions] = useState<ExportOptions>(defaultExport);
@@ -475,7 +492,7 @@ export default function Editor() {
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (busy || (event.target instanceof HTMLElement && /INPUT|TEXTAREA|BUTTON|SELECT/.test(event.target.tagName))) return;
+      if (rendered || busy || (event.target instanceof HTMLElement && /INPUT|TEXTAREA|BUTTON|SELECT/.test(event.target.tagName))) return;
       if (event.code === 'Space') { event.preventDefault(); togglePlayback(); }
       else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
         event.preventDefault();
@@ -511,51 +528,62 @@ export default function Editor() {
   const reframe = active?.clip.options?.reframe && aspect !== '16:9';
   const face = reframe ? active?.clip.options?.faces?.findLast((face) => face.id === (active?.clip.options?.subject ?? active?.clip.options?.faces?.[0]?.id) && face.frame <= currentSource) : undefined;
   useEffect(() => { if (video.current) video.current.volume = clipBounds(active?.clip.options?.volume ?? 1, 0, 1); }, [active]);
-  useEffect(() => {
-    if (!rendered) return;
-    function escape(event: KeyboardEvent) { if (event.key === 'Escape') setRendered(''); }
-    window.addEventListener('keydown', escape);
-    return () => window.removeEventListener('keydown', escape);
-  }, [rendered]);
   const canSplit = !!active && frame > active.start && frame < active.end && timeline.length < MAX_CLIPS;
 
   return (
+    <MotionConfig reducedMotion="user"><TooltipProvider delayDuration={350}>
     <div className="studio" data-multi={total > 0} onDragOver={(event) => {
       if (!event.dataTransfer.types.includes('Files')) return;
       event.preventDefault();
       if (!busy) setDragging(true);
     }} onDrop={(event) => { event.preventDefault(); setDragging(false); void importVideo(event.dataTransfer.files[0]); }}>
       <header className="topbar">
-        <div className="brand"><span className="brand-mark"><Clapperboard size={21} /></span><span>AI Edit<span className="brand-studio"> Studio</span></span></div>
-        <div className="project-title">{project.name || 'Untitled project'}<span>{history.ready ? 'Local project' : 'Loading project'}</span></div>
+        <div className="topbar-left">
+          <div className="brand"><span className="brand-mark"><Clapperboard size={21} strokeWidth={2.2} /></span>
+            <span>AI Edit<span className="brand-studio"> Studio</span></span></div>
+          <div className="project-divider" />
+          <ProjectName name={project.name} ready={history.ready} disabled={disabled} save={(name) => editProject({ ...project, name })} />
+        </div>
+        <WorkspaceMode desktop={desktop} ready={history.ready} />
         <div className="top-actions">
-          <button title="Undo (Ctrl+Z)" aria-label="Undo" className="icon" onClick={undo} disabled={!history.past.length || disabled}><Undo2 size={18} /></button>
-          <button title="Redo (Ctrl+Shift+Z)" aria-label="Redo" className="icon" onClick={redo} disabled={!history.future.length || disabled}><Redo2 size={18} /></button>
-          {desktop && <button className="icon" title="Provider settings" aria-label="Provider settings" onClick={() => void window.desktopEditor?.settings()}><Wand2 size={17} /></button>}
-          <details className="export-options"><summary aria-label="Export settings">Options</summary><div className="export-menu studio-form">
-            <label>Format<select value={exportOptions.format} onChange={(event) => setExportOptions({ ...exportOptions, format: event.target.value as ExportOptions['format'] })}>
-              {formats.map((format) => <option key={format} value={format}>{format === 'transparent' ? 'Transparent graphics (WebM)' : format.toUpperCase()}</option>)}
-            </select></label>
-            <label>Resolution<select value={exportOptions.resolution} onChange={(event) => setExportOptions({ ...exportOptions, resolution: Number(event.target.value) as ExportOptions['resolution'] })}>
-              <option value="720">720p</option><option value="1080">1080p</option><option value="2160">4K</option>
-            </select></label>
-            <label>Aspect ratio<select value={aspect} disabled={disabled} onChange={(event) => editProject({ ...project, ratio: event.target.value as Project['ratio'] })}>
-              {ratios.map((ratio) => <option key={ratio}>{ratio}</option>)}
-            </select></label>
-          </div></details>
-          <button className="primary" disabled={!total || disabled} onClick={() => void exportVideo()}><Download size={17} />Export {exportOptions.format === 'transparent' ? 'graphics' : exportOptions.format.toUpperCase()}</button>
+          <div className="history-actions" aria-label="History">
+            <ToolButton label="Undo" onClick={undo} disabled={!history.past.length || disabled}><Undo2 size={17} /></ToolButton>
+            <ToolButton label="Redo" onClick={redo} disabled={!history.future.length || disabled}><Redo2 size={17} /></ToolButton>
+          </div>
+          {desktop && <ToolButton label="Provider settings" onClick={() => void window.desktopEditor?.settings()}><SlidersHorizontal size={16} /></ToolButton>}
+          <div className="export-controls">
+            <Button className="primary export-action" disabled={!total || disabled} onClick={() => void exportVideo()}>
+              {busy?.startsWith('Rendering export') ? <LoaderCircle className="working-spinner" size={16} /> : <Download size={16} />}
+              Export {exportOptions.format === 'transparent' ? 'graphics' : exportOptions.format.toUpperCase()}
+            </Button>
+            <Popover>
+              <PopoverTrigger asChild><Button className="primary export-toggle" aria-label="Export settings"><ChevronDown size={15} /></Button></PopoverTrigger>
+              <PopoverContent sideOffset={10} align="end" className="export-menu studio-form" aria-label="Export settings">
+                <strong>Export settings</strong>
+                <label>Format<select value={exportOptions.format} onChange={(event) => setExportOptions({ ...exportOptions, format: event.target.value as ExportOptions['format'] })}>
+                  {formats.map((format) => <option key={format} value={format}>{format === 'transparent' ? 'Transparent graphics (WebM)' : format.toUpperCase()}</option>)}
+                </select></label>
+                <label>Resolution<select value={exportOptions.resolution} onChange={(event) => setExportOptions({ ...exportOptions, resolution: Number(event.target.value) as ExportOptions['resolution'] })}>
+                  <option value="720">720p</option><option value="1080">1080p</option><option value="2160">4K</option>
+                </select></label>
+                <label>Aspect ratio<select aria-label="Export aspect ratio" value={aspect} disabled={disabled} onChange={(event) => editProject({ ...project, ratio: event.target.value as Project['ratio'] })}>
+                  {ratios.map((ratio) => <option key={ratio}>{ratio}</option>)}
+                </select></label>
+              </PopoverContent>
+            </Popover>
+          </div>
         </div>
       </header>
 
       <main className="workspace">
         <aside className="media panel" aria-label="Media library">
-          <div className="panel-title"><span><FolderOpen size={18} /> Media</span><span className="secondary-text">{project.assets.length}</span></div>
+          <div className="panel-title"><span><FolderOpen size={18} /> Media</span><span className="asset-count" aria-label={`${project.assets.length} media assets`}>{project.assets.length}</span></div>
           <div className="media-content">
-            <button className="upload" onClick={() => void chooseMedia()} disabled={disabled || !history.ready}>
+            <Button variant="ghost" className="upload" onClick={() => void chooseMedia()} disabled={disabled || !history.ready}>
               <span className="upload-icon"><Upload size={20} /></span>
               <strong>Import media</strong>
-              <small>Click to browse or drop a file</small>
-            </button>
+              <small>Browse or drop video, audio, or images</small>
+            </Button>
             <input ref={input} type="file" accept="video/*,audio/*,image/*,.mkv,.mov,.webm" hidden onChange={(event) => {
               void importVideo(event.target.files?.[0]);
               event.target.value = '';
@@ -573,8 +601,8 @@ export default function Editor() {
         </aside>
 
         <section className="preview panel" aria-label="Preview">
-          <div className="panel-title"><span>{draft?.changed ? 'Draft preview' : 'Preview'}</span>
-            <div className="preview-actions"><button className="icon" aria-label="Render preview" title="Render preview" disabled={!!busy || !total} onClick={() => void exportVideo(true)}><Film size={17} /></button>
+          <div className="panel-title"><span><MonitorPlay size={17} /> {draft?.changed ? 'Draft preview' : 'Preview'}</span>
+            <div className="preview-actions"><ToolButton label="Render preview" disabled={!!busy || !total} onClick={() => void exportVideo(true)}><Film size={16} /></ToolButton>
               <select aria-label="Aspect ratio" value={aspect} disabled={disabled} onChange={(event) => editProject({ ...project, ratio: event.target.value as Project['ratio'] })}>
                 {ratios.map((ratio) => <option key={ratio}>{ratio}</option>)}</select></div>
           </div>
@@ -584,8 +612,8 @@ export default function Editor() {
                 style={{ filter: pictureFilter, objectFit: reframe ? 'cover' : 'contain', objectPosition: face ? `${clipBounds((face.x + face.w / 2) * 100, 0, 100)}% 50%` : 'center' }}
                 preload="auto" onLoadedMetadata={(event) => onReady(event.currentTarget)}
                 onError={() => { setPlaying(false); setError('This media is no longer available. Import it again to continue.'); }}
-              /> : <div className="empty-preview"><span><Video size={30} strokeWidth={1.5} /></span><strong>Start with a video</strong><p>Import footage to preview and edit it here.</p><button className="secondary" onClick={() => void chooseMedia()} disabled={disabled || !history.ready}><Plus size={16} /> Import video</button></div>}
-                          {active && <VideoOverlayPreview project={project} frame={frame} playing={playing && !rendered} />}
+              /> : <div className="empty-preview"><span><Video size={30} strokeWidth={1.5} /></span><strong>Start with a video</strong><p>Import footage to play and edit it here.</p><Button variant="outline" className="secondary" onClick={() => void chooseMedia()} disabled={disabled || !history.ready}><Plus size={16} /> Import video</Button></div>}
+              {active && <VideoOverlayPreview project={project} frame={frame} playing={playing && !rendered} />}
               {active && <OverlayFrame {...overlay} frame={Math.min(frame, Math.max(0, total - 1))} />}
             </div>
           </div>
@@ -599,9 +627,9 @@ export default function Editor() {
               if (valid) seek(parts.reduce((result, part) => result * 60 + Number(part), 0) * FPS);
             }}><b>{timecode(frame)}</b></button><span> / {timecode(total)}</span></div>
             <div className="transport-buttons">
-              <button className="icon" aria-label="Go to start" disabled={!total} onClick={() => seek(0)}><SkipBack size={18} /></button>
-              <button className="icon play" aria-label={playing ? 'Pause' : 'Play'} disabled={!total} onClick={togglePlayback}>{playing ? <Pause size={19} /> : <Play size={19} />}</button>
-              <button className="icon" aria-label="Go to end" disabled={!total} onClick={() => seek(total)}><SkipForward size={18} /></button>
+              <ToolButton label="Go to start" disabled={!total} onClick={() => seek(0)}><SkipBack size={17} /></ToolButton>
+              <ToolButton className="play" label={playing ? 'Pause' : 'Play'} disabled={!total} onClick={togglePlayback}>{playing ? <Pause size={18} /> : <Play size={18} />}</ToolButton>
+              <ToolButton label="Go to end" disabled={!total} onClick={() => seek(total)}><SkipForward size={17} /></ToolButton>
             </div>
             <div className="view-buttons">
               <button className="icon" aria-label={muted ? 'Unmute' : 'Mute'} disabled={!total} onClick={() => setMuted(!muted)}>{muted ? <VolumeX size={18} /> : <Volume2 size={18} />}</button>
@@ -611,18 +639,16 @@ export default function Editor() {
         </section>
 
         <aside className="inspector panel" aria-label="Clip inspector">
-          <div className="studio-tabs" aria-label="Editing panels">
-            {([{ mode: 'clip', label: 'Inspector', Icon: Layers }, { mode: 'captions', label: 'Captions', Icon: Captions },
-              { mode: 'create', label: 'Create', Icon: Wand2 }, { mode: 'agent', label: 'Agent', Icon: Sparkles }, { mode: 'reels', label: 'Smart Reels', Icon: Film }] as const).map(({ mode, label, Icon }) =>
-              <button key={mode} className="icon" aria-pressed={tab === mode} title={label} aria-label={label} onClick={() => setTab(mode)}><Icon size={17} /></button>,
-            )}
-          </div>
-          <div className="inspector-scroll">
-            {tab === 'captions' && <CaptionsPanel project={project} asset={selectedAsset} frame={frame} disabled={disabled} claude={providers.claude} google={providers.googleStt} deepseek={providers.deepseek} edit={editProject} seek={seek} run={runJob} />}
-            {tab === 'create' && <CreatePanel disabled={disabled} gemini={providers.gemini} run={runJob} addAsset={add} addLayer={addLayer} />}
-            {tab === 'reels' && <ReelsPanel project={project} selected={selectedAsset} settings={providers} disabled={disabled} run={runJob} propose={propose} />}
-            {tab === 'agent' && <AgentPanel project={project} options={providers} disabled={disabled} edit={editProject} propose={propose} run={runJob} />}
-            {tab === 'clip' && (selectedLayer ? <LayerInspector key={selectedLayer.id} layer={selectedLayer}
+          <Tabs value={tab} onValueChange={(value) => setTab(value as EditorTab)} className="inspector-tabs">
+            <TabsList className="studio-tabs" aria-label="Editing panels">
+              {editorTabs.map(({ value, label, short, icon: Icon }) =>
+                <TabsTrigger key={value} value={value} aria-label={label} className="studio-tab">
+                  <Icon size={16} /><span>{short}</span>
+                </TabsTrigger>
+              )}
+            </TabsList>
+            <TabsContent value="clip" className="inspector-scroll">
+              {selectedLayer ? <LayerInspector key={selectedLayer.id} layer={selectedLayer}
               asset={'assetId' in selectedLayer ? assets.get(selectedLayer.assetId) : undefined} frame={frame} disabled={disabled}
               change={changeLayer} remove={removeLayer} onBeats={selectedLayer.kind === 'audio' ? () => void beatCuts(selectedLayer) : undefined} />
               : selected && selectedAsset ? <div className="inspector-body">
@@ -636,19 +662,33 @@ export default function Editor() {
                   <button className="secondary" disabled={selectedIndex >= timeline.length - 1 || disabled} aria-label="Move clip later" onClick={() => move(1)}>Later <ChevronRight size={17} /></button>
                 </div>
                 <ClipEffects key={selected.clip.id} clip={selected.clip} disabled={disabled} onChange={changeClip} onFaces={() => void trackFaces()} onBeats={() => void beatCuts()} />
-              </div> : <div className="inspector-empty"><Film size={26} strokeWidth={1.4} /><p>Select a clip to adjust its timing.</p></div>)}
-          </div>
+              </div> : <div className="inspector-empty"><Film size={26} strokeWidth={1.4} /><p>Select a clip to adjust its timing.</p></div>}
+            </TabsContent>
+            <TabsContent value="captions" className="inspector-scroll">
+              <CaptionsPanel project={project} asset={selectedAsset} frame={frame} disabled={disabled} claude={providers.claude}
+                google={providers.googleStt} deepseek={providers.deepseek} edit={editProject} seek={seek} run={runJob} />
+            </TabsContent>
+            <TabsContent value="create" className="inspector-scroll">
+              <CreatePanel disabled={disabled} gemini={providers.gemini} run={runJob} addAsset={add} addLayer={addLayer} />
+            </TabsContent>
+            <TabsContent value="agent" className="inspector-scroll">
+              <AgentPanel project={project} options={providers} disabled={disabled} edit={editProject} propose={propose} run={runJob} />
+            </TabsContent>
+            <TabsContent value="reels" className="inspector-scroll">
+              <ReelsPanel project={project} selected={selectedAsset} settings={providers} disabled={disabled} run={runJob} propose={propose} />
+            </TabsContent>
+          </Tabs>
         </aside>
 
         <section className="timeline panel" aria-label="Timeline">
           <div className="panel-title timeline-header">
-            <div className="timeline-tools"><strong>Timeline</strong>
+            <div className="timeline-tools"><strong><Layers size={16} /> Timeline</strong>
               <button className="icon" aria-label="Split at playhead" title="Split at playhead (S)" disabled={!canSplit || disabled} onClick={split}><Scissors size={18} /></button>
               <button className="icon" aria-label="Delete clip" title="Delete clip" disabled={(!selected && !selectedLayer) || disabled} onClick={remove}><Trash2 size={17} /></button>
             </div>
             <div className="zoom">
               <button className="icon" aria-label="Zoom out" disabled={zoom <= 0} onClick={() => setZoom(Math.max(0, zoom - 1))}><Minus size={16} /></button>
-              <input aria-label="Timeline zoom" type="range" min="0" max="10" step="1" value={zoom} onChange={(event) => setZoom(Number(event.target.value))} />
+              <Slider aria-label="Timeline zoom" className="timeline-slider" min={0} max={10} step={1} value={[zoom]} onValueChange={([level]) => setZoom(level)} />
               <button className="icon" aria-label="Zoom in" disabled={zoom >= 10} onClick={() => setZoom(Math.min(10, zoom + 1))}><Plus size={16} /></button>
             </div>
           </div>
@@ -714,21 +754,45 @@ export default function Editor() {
           </div>
         </section>
       </main>
-      <footer className="statusbar"><span>{timeline.length} {timeline.length === 1 ? 'clip' : 'clips'} · 30 fps</span><span role="status">{busy ?? `${exportOptions.resolution === 2160 ? '4K' : exportOptions.resolution + 'p'} · ${aspect}`}</span></footer>
-      {draft && <div className="draft-notice" role="status"><p>{draft.summary}</p><div className="two-actions">
-        {draft.changed && <><button className="primary subsection-primary" disabled={!!busy} onClick={() => settleDraft(true)}>Accept edit</button>
-          <button className="secondary" disabled={!!busy} onClick={() => void exportVideo(true)}>Render draft</button></>}
-        <button className="secondary" disabled={!!busy} onClick={() => settleDraft(false)}>{draft.changed ? 'Discard' : 'Close review'}</button>
-      </div></div>}
-      {rendered && <div className="render-dialog" role="dialog" aria-modal="true" aria-label="Rendered preview">
-        <div className="panel"><div className="panel-title"><span>Rendered preview</span>
-          <button className="icon" aria-label="Close rendered preview" onClick={() => setRendered('')}><X size={18} /></button></div>
-          <video src={rendered} controls autoPlay playsInline />
-        </div>
-      </div>}
-      {error && <div className="toast"  role="alert">{error}<button className="icon" aria-label="Dismiss error" onClick={() => setError('')}><X size={17} /></button></div>}
-      {dragging && <div className="drop-overlay" onDragLeave={() => setDragging(false)}><Upload size={34} /><strong>Drop video to import</strong></div>}
+      <footer className="statusbar">
+        <span className="status-project">{timeline.length} {timeline.length === 1 ? 'clip' : 'clips'} <span className="status-divider" /> 30 fps</span>
+        <span className="status-operation" role="status">{busy && <LoaderCircle size={13} className="working-spinner" />}
+          {busy ?? `${exportOptions.resolution === 2160 ? '4K' : exportOptions.resolution + 'p'} · ${aspect}`}
+        </span>
+      </footer>
+      <AnimatePresence initial={false}>
+        {draft && <motion.div key="draft" className="draft-notice" role="status"
+          initial={{ opacity: 0, y: 9 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 7 }} transition={{ duration: .18 }}>
+          <div className="draft-icon"><Sparkles size={17} /></div>
+          <div className="draft-copy"><strong>{draft.changed ? 'Edit proposal' : 'Edit review'}</strong><p>{draft.summary}</p>
+            <div className="two-actions">
+              {draft.changed && <><Button disabled={!!busy} onClick={() => settleDraft(true)}>Accept edit</Button>
+                <Button variant="outline" disabled={!!busy} onClick={() => void exportVideo(true)}>Render draft</Button></>}
+              <Button variant="ghost" disabled={!!busy} onClick={() => settleDraft(false)}>{draft.changed ? 'Discard' : 'Close review'}</Button>
+            </div>
+          </div>
+        </motion.div>}
+        {error && <motion.div key="error" className="toast" role="alert"
+          initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: .16 }}>
+          <AlertCircle size={17} /><span>{error}</span><ToolButton label="Dismiss error" onClick={() => setError('')}><X size={16} /></ToolButton>
+        </motion.div>}
+        {dragging && <motion.div key="drop" className="drop-overlay" onDragLeave={() => setDragging(false)}
+          initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .12 }}>
+          <Upload size={34} /><strong>Drop media to import</strong>
+        </motion.div>}
+      </AnimatePresence>
+      <Dialog open={Boolean(rendered)} onOpenChange={(open) => { if (!open) setRendered(''); }}>
+        <DialogContent className="rendered-dialog" showCloseButton={false}>
+          <div className="panel-title">
+            <DialogTitle>Rendered preview</DialogTitle>
+            <DialogClose asChild><Button variant="ghost" size="icon-sm" aria-label="Close rendered preview"><X size={18} /></Button></DialogClose>
+          </div>
+          <DialogDescription className="sr-only">Watch the rendered timeline with graphics and audio.</DialogDescription>
+          {rendered && <video src={rendered} controls autoPlay playsInline />}
+        </DialogContent>
+      </Dialog>
     </div>
+    </TooltipProvider></MotionConfig>
   );
 }
 

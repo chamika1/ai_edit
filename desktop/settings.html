@@ -5,13 +5,15 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self';">
   <title>AI Edit Studio Settings</title>
   <style>
-    :root { color-scheme: dark; font: 15px system-ui; background: #18191e; color: #f3f1f7; }
+    :root { color-scheme: dark; font: 15px system-ui; background: #191922; color: #f3f0fa; }
     body { padding: 20px; margin: 0; }
     h1 { font-size: 22px; margin: 0 0 9px; }
     form, label { display: grid; gap: 5px; }
     form { gap: 12px; }
-    input, select { background: #111215; border: 1px solid #454651; border-radius: 6px; padding: 8px; color: inherit; }
-    button { border: 0; background: #d0fb77; color: #17240f; padding: 9px; border-radius: 6px; font-weight: bold; cursor: pointer; }
+    input, select { background: #15151e; border: 1px solid #414154; border-radius: 6px; padding: 8px; color: inherit; }
+    button { border: 0; background: #b7a8ff; color: #211843; padding: 9px; border-radius: 6px; font-weight: bold; cursor: pointer; }
+    input:focus-visible, button:focus-visible { outline: 2px solid #b7a8ff; outline-offset: 2px; }
+    button[type="button"] { background: #2c293d; color: #ede6ff; }
     p, small { color: #b9b6c6; }
   </style>
   <script src="./settings.cjs" defer></script>

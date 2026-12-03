@@ -7,6 +7,9 @@ on:
     paths:
       - 'app/**'
       - 'desktop/**'
+      - 'components/**'
+      - 'postcss.config.mjs'
+      - 'components.json'
       - 'lib/**'
       - 'public/**'
       - 'remotion/**'

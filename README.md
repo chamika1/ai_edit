@@ -19,6 +19,10 @@ npm run desktop
 
 Run `npm run dev` for the browser version. The ordinary browser upload is limited to 200 MB. The desktop picker accepts a local path and does not apply the upload size cap.
 
+## Interface
+
+The Electron and browser editors share shadcn/ui components, Radix keyboard and focus primitives, Animate UI inspector tabs, and Motion feedback for drafts and job status. The playhead and video remain independent of panel animations. The editor follows the system reduced-motion preference.
+
 ## Workflows
 
 - **Timeline.** Import video, audio or an image. The primary video track supports trim, split, drag reorder and ripple delete. Add picture-in-picture B-roll, audio, images, text and color adjustment layers. Drag a layer to position it with snapping near video cut points. Animate title and image transform properties with position, scale, rotation and opacity keyframes.

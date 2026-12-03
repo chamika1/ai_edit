@@ -4,6 +4,7 @@ const { randomBytes } = require('node:crypto');
 const { readFile, writeFile, rename, mkdir } = require('node:fs/promises');
 const { existsSync } = require('node:fs');
 const { join, delimiter, dirname } = require('node:path');
+const { createInterface } = require('node:readline');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const port = process.env.DESKTOP_PORT || '32143';
@@ -166,22 +167,31 @@ ipcMain.handle('settings:save', async (event, values) => {
 });
 
 let settingUp = false;
-ipcMain.handle('settings:setup-worker', async (event) => {
+ipcMain.handle('settings:setup-worker', async (event, target) => {
   validSettings(event);
+  if (!['all', 'whisper', 'vision', 'links'].includes(target)) throw new Error('Choose a worker component.');
   if (settingUp) throw new Error('Worker setup is already running.');
   settingUp = true;
   try {
     const directory = join(app.getPath('userData'), 'worker');
     await new Promise((resolve, reject) => {
-      const installer = spawn(process.execPath, [join(app.getAppPath(), 'scripts', 'setup-worker.cjs'), directory], {
+      const installer = spawn(process.execPath, [join(app.getAppPath(), 'scripts', 'setup-worker.cjs'), directory, target], {
         env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
       });
       let message = '';
+      const lines = createInterface({ input: installer.stdout });
+      lines.on('line', (line) => {
+        const collecting = /^Collecting ([A-Za-z0-9_.-]+)/.exec(line);
+        const progress = collecting ? `Preparing ${collecting[1]}…`
+          : line.startsWith('Installing collected packages') ? 'Installing Python packages…'
+            : line.startsWith('Creating the local Python') ? line : '';
+        if (progress && !event.sender.isDestroyed()) event.sender.send('settings:setup-progress', progress);
+      });
       installer.stderr.on('data', (chunk) => { message = (message + chunk).slice(-1200); });
       installer.on('error', reject);
       installer.on('close', (status) => status === 0 ? resolve() : reject(new Error(message.trim() || 'Worker setup failed.')));
     });
-    return 'Worker installed. Restart the editor to activate it.';
+    return 'Selected components installed. Restart the editor to activate them.';
   } finally { settingUp = false; }
 });
 

@@ -5,6 +5,8 @@ const { join, resolve } = require('node:path');
 const prefix = resolve(process.argv[2] || '.venv');
 const windows = process.platform === 'win32';
 const python = join(prefix, windows ? 'Scripts' : 'bin', windows ? 'python.exe' : 'python');
+const target = process.argv[3] || 'all';
+const requirements = { all: 'requirements.txt', whisper: 'requirements-whisper.txt', vision: 'requirements-vision.txt', links: 'requirements-links.txt' };
 const preferred = process.env.PYTHON || (windows ? 'py' : 'python3');
 
 function run(binary, args) {
@@ -15,11 +17,13 @@ function run(binary, args) {
 }
 
 try {
+  if (!Object.hasOwn(requirements, target)) throw new Error('Choose all, whisper, vision, or links.');
   if (!existsSync(python)) {
+    console.log('Creating the local Python environment…');
     run(preferred, [...(preferred === 'py' ? ['-3'] : []), '-m', 'venv', prefix]);
   }
-  run(python, ['-m', 'pip', 'install', '-r', join(__dirname, 'requirements.txt')]);
-  console.log('Whisper, face tracking, and yt-dlp worker ready.');
+  run(python, ['-m', 'pip', 'install', '--progress-bar', 'off', '-r', join(__dirname, requirements[target])]);
+  console.log('Selected worker components are ready.');
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

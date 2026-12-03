@@ -13,7 +13,7 @@ npm run build
 npm run desktop
 ```
 
-**File → Provider settings** can set up the Python worker inside the app's data folder instead. Restart the app after installation. Whisper and MediaPipe download their public model weights on first use. For stronger offline Sinhala transcription, choose `large-v3` in settings if your machine has enough RAM and time. A Hugging Face write token is unnecessary.
+**File → Provider settings** installs the local components you select inside the app data directory. Choose video links, offline Whisper captions, face tracking, or all components. Gemini and Google Cloud captions use their respective credentials and FFmpeg. Restart the app after adding local components. Whisper and MediaPipe download their public model weights on first use. For stronger offline Sinhala transcription, choose `large-v3` in settings if your machine has enough RAM and time. A Hugging Face write token is unnecessary.
 
 `npm run desktop:dist` packages Windows NSIS, macOS DMG, or Linux AppImage on its respective OS. The [desktop build workflow](.github/workflows/desktop-build.yml) packages each OS and uploads artifacts to the GitHub Actions run. The app uses the installed FFmpeg and Python worker, so packaging the desktop shell does not install those tools. The GitHub artifacts are unsigned developer builds.
 

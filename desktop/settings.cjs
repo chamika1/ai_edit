@@ -26,10 +26,13 @@ form.addEventListener('submit', async (event) => {
 
 
 const worker = document.querySelector('#worker');
+const component = document.querySelector('#worker-component');
+window.settings.onSetupProgress((message) => { if (worker.disabled) note.textContent = message; });
 worker.addEventListener('click', async () => {
   worker.disabled = true;
+  component.disabled = true;
   note.textContent = 'Installing the worker into this app’s data folder…';
-  try { note.textContent = await window.settings.setup(); }
+  try { note.textContent = await window.settings.setup(component.value); }
   catch (error) { note.textContent = error.message; }
-  finally { worker.disabled = false; }
+  finally { worker.disabled = false; component.disabled = false; }
 });

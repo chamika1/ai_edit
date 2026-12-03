@@ -31,7 +31,14 @@
     <label>FFmpeg and yt-dlp directory<input name="mediaTools" placeholder="Optional if binaries are already on PATH"></label>
     <label>Whisper model<input name="whisperModel" placeholder="small, large-v3, or a local model directory"></label>
     <button type="submit">Save and restart worker</button>
-    <button type="button" id="worker">Set up local Whisper worker</button>
+    <label>Local worker components<select id="worker-component">
+      <option value="links">Video links (yt-dlp)</option>
+      <option value="whisper">Offline captions (Whisper)</option>
+      <option value="vision">Face tracking and background effects</option>
+      <option value="all">All components</option>
+    </select></label>
+    <button type="button" id="worker">Install selected components</button>
+    <small>Gemini captions, voice and images use your API key without Python setup.</small>
     <small role="status"></small>
   </form>
 </body>

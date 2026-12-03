@@ -1,5 +1,4 @@
-import type { NextConfig } from 'next';
-const config: NextConfig = {
+const config = {
   agentRules: false,
   experimental: { agentUpgrade: false },
   serverExternalPackages: ['@remotion/bundler', '@remotion/renderer'],

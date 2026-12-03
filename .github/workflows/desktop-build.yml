@@ -9,6 +9,7 @@ on:
       - 'desktop/**'
       - 'components/**'
       - 'postcss.config.mjs'
+      - 'next.config.mjs'
       - 'components.json'
       - 'lib/**'
       - 'public/**'

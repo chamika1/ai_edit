@@ -4,6 +4,7 @@ import { mkdir, readFile, stat } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { promisify } from 'node:util';
+import { libraryItem } from './editor-library';
 import { type Asset, FPS } from './project';
 
 const exec = promisify(execFile);
@@ -21,6 +22,8 @@ export function assetPath(id: string) {
 }
 
 export async function readAsset(id: string): Promise<Asset> {
+  const item = libraryItem(id);
+  if (item) return item.asset;
   return JSON.parse(await readFile(join(assetPath(id), 'asset.json'), 'utf8'));
 }
 

@@ -12,6 +12,7 @@ export interface Asset {
   kind?: 'video' | 'image' | 'audio' | 'lut' | 'font';
   extension?: 'cube' | '3dl' | 'ttf' | 'otf';
   fontFamily?: string;
+  attribution?: { author: string; license: string; licenseUrl: string; source: string };
   width?: number;
   height?: number;
   native?: boolean;

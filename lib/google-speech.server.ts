@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { audioWindows } from './audio-windows.server';
 import { GoogleAuth } from 'google-auth-library';
 import { FPS } from './project';
 import { clipBounds, groupWords, type Transcript, type Word } from './studio';
@@ -25,42 +25,7 @@ export async function googleSinhala(file: string, frames: number, hint: string):
   const url = `https://${host}/v2/projects/${project}/locations/${region}/recognizers/_:recognize`;
   const words: Word[] = [];
   const phrases = hint.split(/[,\n]/).map((value) => value.trim()).filter(Boolean).slice(0, 25);
-  const worker = spawn('ffmpeg', ['-nostdin', '-loglevel', 'error', '-protocol_whitelist', 'file,pipe', '-i', file,
-    '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000', '-f', 's16le', 'pipe:1'],
-  { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
-  const finished = new Promise<number | null>((resolve) => {
-    worker.once('error', () => resolve(1));
-    worker.once('close', resolve);
-  });
-  const bytesPerSecond = 32000;
-  const step = 48 * bytesPerSecond;
-  let pending: Buffer = Buffer.alloc(0);
-  let overlap: Buffer = Buffer.alloc(0);
-  let consumed = 0;
-
-  try {
-    for await (const chunk of worker.stdout) {
-      pending = Buffer.concat([pending, chunk as Buffer]);
-      while (pending.length >= step) {
-        await recognize(pending.subarray(0, step), false);
-        pending = pending.subarray(step);
-      }
-    }
-    if (await finished !== 0) throw new Error('FFmpeg could not decode source audio.');
-    if (pending.length || overlap.length) await recognize(pending, true);
-    return { language: 'si-LK', provider: 'google', cues: groupWords(words.sort((a, b) => a.start - b.start)) };
-  } finally {
-    if (worker.exitCode === null) worker.kill();
-  }
-
-  async function recognize(part: Buffer, final: boolean) {
-    const first = (consumed - overlap.length) / bytesPerSecond;
-    const left = consumed / bytesPerSecond - (overlap.length ? 1 : 0);
-    const buffer = Buffer.concat([overlap, part]);
-    consumed += part.length;
-    const right = consumed / bytesPerSecond - (final ? 0 : 1);
-    overlap = part.subarray(Math.max(0, part.length - 2 * bytesPerSecond));
-
+  for await (const { data, start: first, left, right } of audioWindows(file, 48)) {
     const token = (await client.getAccessToken()).token;
     if (!token) throw new Error('Google Speech-to-Text could not obtain an OAuth token.');
     const response = await fetch(url, {
@@ -79,7 +44,7 @@ export async function googleSinhala(file: string, frames: number, hint: string):
             phrases: phrases.map((value) => ({ value, boost: 5 })),
           } }] } } : {}),
         },
-        content: buffer.toString('base64'),
+        content: data.toString('base64'),
       }),
     });
     if (!response.ok) throw providerError(response, 'Google Speech-to-Text');
@@ -99,4 +64,5 @@ export async function googleSinhala(file: string, frames: number, hint: string):
       }
     }
   }
+  return { language: 'si-LK', provider: 'google', cues: groupWords(words.sort((a, b) => a.start - b.start)) };
 }

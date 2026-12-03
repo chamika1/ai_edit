@@ -187,14 +187,14 @@ function srtTime(frames: number) {
   return parts.map((part) => String(part).padStart(2, '0')).join(':') + ',' + String(ms % 1000).padStart(3, '0');
 }
 
-export function CaptionsPanel({ project, asset, frame, disabled, claude, google, deepseek, edit, seek, run }: {
-  project: Project; asset?: Asset; frame: number; disabled: boolean; claude: boolean; google: boolean; deepseek: boolean;
+export function CaptionsPanel({ project, asset, frame, disabled, claude, google, gemini, deepseek, edit, seek, run }: {
+  project: Project; asset?: Asset; frame: number; disabled: boolean; claude: boolean; google: boolean; gemini: boolean; deepseek: boolean;
   edit: (project: Project) => void; seek: (frame: number) => void; run: RunJob;
 }) {
   const [language, setLanguage] = useState('si');
   const [target, setTarget] = useState('English');
   const [selectedCue, setSelectedCue] = useState('');
-  const [engine, setEngine] = useState<'auto' | 'google' | 'whisper'>('auto');
+  const [engine, setEngine] = useState<'auto' | 'google' | 'gemini' | 'whisper'>('auto');
   const [page, setPage] = useState(0);
   const [polish, setPolish] = useState(true);
   const [typing, setTyping] = useState<'unicode' | 'singlish'>('unicode');
@@ -261,9 +261,10 @@ export function CaptionsPanel({ project, asset, frame, disabled, claude, google,
     }}>
       <option value="auto">Automatic</option>
       <option value="google" disabled={!google}>Google Speech-to-Text (Sinhala)</option>
+      <option value="gemini" disabled={!gemini}>Gemini 3.5 Transcribe</option>
       <option value="whisper">Whisper (local)</option>
     </select></label>
-    <label>Speech language<input disabled={engine === 'google'} aria-label="Speech language" list="speech-languages" value={language} maxLength={5} onChange={(event) => setLanguage(event.target.value)} />
+    <label>Speech language<input disabled={engine === 'google' || engine === 'gemini'} aria-label="Speech language" list="speech-languages" value={engine === 'gemini' ? 'auto' : language} maxLength={5} onChange={(event) => setLanguage(event.target.value)} />
       <datalist id="speech-languages"><option value="si">Sinhala</option><option value="auto">Auto-detect</option><option value="en">English</option><option value="ta">Tamil</option><option value="hi">Hindi</option></datalist>
     </label>
     <label className="check"><input type="checkbox" checked={polish && deepseek} disabled={!deepseek}
@@ -291,7 +292,7 @@ export function CaptionsPanel({ project, asset, frame, disabled, claude, google,
     {!!cues.length && <>
       {transcript?.polished && <small>Mixed Sinhala / English · polished</small>}
       {transcript?.polishWarning && <small className="field-error">{transcript.polishWarning}</small>}
-      {transcript?.provider && <small>{transcript.provider === 'google' ? 'Google Speech-to-Text · Sinhala' : 'Local Whisper'} · {cues.length} captions</small>}
+      {transcript?.provider && <small>{{ google: 'Google Speech-to-Text · Sinhala', gemini: 'Gemini 3.5 Transcribe', whisper: 'Local Whisper' }[transcript.provider]} · {cues.length} captions</small>}
       {pageCount > 1 && <div className="two-actions">
         <Button variant="outline" className="secondary" disabled={pageIndex === 0} onClick={() => setPage(pageIndex - 1)}>Previous</Button>
         <small>{pageIndex + 1} / {pageCount}</small>
@@ -394,7 +395,8 @@ export function AgentPanel({ project, options, disabled, edit, propose, run }: {
       <option value="quick">Quick edit</option><option value="auto">Auto-edit</option><option value="review">Review</option>
     </select></label>
     <label>Editing request<textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={1800}
-      placeholder="Make a vertical reel. Cut pauses, use bold captions, add an opening title." /></label>
+      placeholder="Make a vertical reel with slay Film, bold captions and a short rain sound under the intro." /></label>
+    <small>Claude can use imported assets, built-in looks and templates, and search Wikimedia Commons for stock media.</small>
     <label className="check"><input type="checkbox" checked={facePermission} onChange={(event) => setFacePermission(event.target.checked)} /> Allow face tracking if requested</label>
     <Button variant="default" className="primary subsection-primary" disabled={!hasVideo || !prompt.trim() || !options.claude} onClick={() => void request()}><Sparkles size={15} /> Run Claude</Button>
     <div className="two-actions"><Button variant="outline" className="secondary" disabled={!hasVideo} onClick={() => void request('silence')}>Cut silence</Button>

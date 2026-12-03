@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { extname, join } from 'node:path';
+import { extname, join, resolve } from 'node:path';
 import { type Asset, FPS, MAX_FRAMES } from './project';
+import { libraryItem } from './editor-library';
 import { readFontFamily } from './fonts.server';
 import { assetPath, ffmpeg, mediaRoot, normalize, probe } from './media.server';
 
-export async function saveAsset(name: string, writeSource: (file: string) => Promise<unknown>, requested: Asset['kind'] = 'video', localSource?: string) {
+export async function saveAsset(name: string, writeSource: (file: string) => Promise<unknown>, requested: Asset['kind'] = 'video', localSource?: string, attribution?: Asset['attribution']) {
   await mediaRoot();
   const id = randomUUID();
   const folder = assetPath(id);
@@ -86,7 +87,7 @@ export async function saveAsset(name: string, writeSource: (file: string) => Pro
     if (!Number.isSafeInteger(frames) || frames < (kind === 'image' ? 0 : 1) || frames > MAX_FRAMES) {
       throw new Error('Media has an invalid duration.');
     }
-    const asset: Asset = { id, name, frames, kind, ...(native ? { native: true, width: picture?.width, height: picture?.height } : {}), ...(alpha ? { alpha: true } : {}) };
+    const asset: Asset = { id, name, frames, kind, attribution, ...(native ? { native: true, width: picture?.width, height: picture?.height } : {}), ...(alpha ? { alpha: true } : {}) };
     if (!localSource) await rm(source);
     await writeFile(join(folder, 'asset.json'), JSON.stringify(asset));
     return asset;
@@ -99,6 +100,8 @@ export async function saveAsset(name: string, writeSource: (file: string) => Pro
 export function alphaPath(asset: Asset) { return join(assetPath(asset.id), 'alpha.webm'); }
 
 export function sourcePath(asset: Asset) {
+  const item = libraryItem(asset.id);
+  if (item) return resolve('public', ...item.path);
   if ((asset.kind === 'lut' || asset.kind === 'font') && asset.extension && ['cube', '3dl', 'ttf', 'otf'].includes(asset.extension)) {
     return join(assetPath(asset.id), `asset.${asset.extension}`);
   }

@@ -29,7 +29,7 @@ export interface Cue extends Word {
 
 export interface Transcript {
   language: string;
-  provider?: 'google' | 'whisper';
+  provider?: 'google' | 'gemini' | 'whisper';
   polished?: boolean;
   polishWarning?: string;
   cues: Cue[];

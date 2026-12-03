@@ -14,7 +14,7 @@ export async function POST(request: Request) {
     const language = String(body.language || 'auto');
     if (language !== 'auto' && !languages.test(language)) throw new Error('Choose a valid transcription language.');
     const asset = await readAsset(String(body.assetId));
-    const provider = body.provider === 'google' || body.provider === 'whisper' ? body.provider : 'auto';
+    const provider = body.provider === 'google' || body.provider === 'gemini' || body.provider === 'whisper' ? body.provider : 'auto';
     const hint = String(body.hint || '').slice(0, 400);
     async function generate() {
       const transcript = await transcribeAsset(asset, language, hint, provider);

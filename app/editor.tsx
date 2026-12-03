@@ -17,6 +17,7 @@ import { clipBounds, defaultExport, defaultTransform, formats, layerKinds, proje
 import { mediaKind } from '@/lib/asset-types';
 import { loadStudioFont } from '@/lib/studio-fonts';
 import { OverlayFrame, overlayProps } from '@/lib/visuals';
+import { AssetCredits } from './asset-credits';
 import { browserLoad, browserSave } from '@/lib/storage';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Button } from '@/components/ui/button';
@@ -588,6 +589,7 @@ export default function Editor() {
                 <label>Aspect ratio<select aria-label="Export aspect ratio" value={aspect} disabled={disabled} onChange={(event) => editProject({ ...project, ratio: event.target.value as Project['ratio'] })}>
                   {ratios.map((ratio) => <option key={ratio}>{ratio}</option>)}
                 </select></label>
+                <AssetCredits project={project} />
               </PopoverContent>
             </Popover>
           </div>
@@ -687,7 +689,7 @@ export default function Editor() {
             </TabsContent>
             <TabsContent value="captions" className="inspector-scroll">
               <CaptionsPanel project={project} asset={selectedAsset} frame={frame} disabled={disabled} claude={providers.claude}
-                google={providers.googleStt} deepseek={providers.deepseek} edit={editProject} seek={seek} run={runJob} />
+                google={providers.googleStt} gemini={providers.gemini} deepseek={providers.deepseek} edit={editProject} seek={seek} run={runJob} />
             </TabsContent>
             <TabsContent value="create" className="inspector-scroll">
               <CreatePanel disabled={disabled} gemini={providers.gemini} run={runJob} addAsset={add} addLayer={addLayer} applyTemplate={chooseTemplate} />
@@ -801,6 +803,7 @@ export default function Editor() {
           initial={{ opacity: 0, y: 9 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 7 }} transition={{ duration: .18 }}>
           <div className="draft-icon"><Sparkles size={17} /></div>
           <div className="draft-copy"><strong>{draft.changed ? 'Edit proposal' : 'Edit review'}</strong><p>{draft.summary}</p>
+            {draft.changed && <AssetCredits project={project} />}
             <div className="two-actions">
               {draft.changed && <><Button disabled={!!busy} onClick={() => settleDraft(true)}>Accept edit</Button>
                 <Button variant="outline" disabled={!!busy} onClick={() => void exportVideo(true)}>Render draft</Button></>}

@@ -1,4 +1,4 @@
-import type { CaptionStyle, ClipOptions, Layer, Ratio, Transcript } from './studio';
+import type { CaptionStyle, ClipOptions, FrameFit, Layer, Ratio, Transcript } from './studio';
 
 export const FPS = 30;
 export const MAX_CLIPS = 50;
@@ -34,6 +34,7 @@ export interface Project {
   goldenLine?: string;
   transitionSound?: boolean;
   ratio?: Ratio;
+  frameFit?: FrameFit;
   captionStyle?: CaptionStyle;
   captionFontId?: string;
   captionsEnabled?: boolean;

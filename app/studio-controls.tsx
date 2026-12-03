@@ -188,8 +188,8 @@ function srtTime(frames: number) {
   return parts.map((part) => String(part).padStart(2, '0')).join(':') + ',' + String(ms % 1000).padStart(3, '0');
 }
 
-export function CaptionsPanel({ project, asset, frame, disabled, claude, google, gemini, deepseek, edit, seek, run }: {
-  project: Project; asset?: Asset; frame: number; disabled: boolean; claude: boolean; google: boolean; gemini: boolean; deepseek: boolean;
+export function CaptionsPanel({ project, asset, frame, cueSelection, disabled, claude, google, gemini, deepseek, edit, seek, run }: {
+  project: Project; asset?: Asset; frame: number; cueSelection?: { assetId: string; id: string }; disabled: boolean; claude: boolean; google: boolean; gemini: boolean; deepseek: boolean;
   edit: (project: Project) => void; seek: (frame: number) => void; run: RunJob;
 }) {
   const [language, setLanguage] = useState('si');
@@ -207,6 +207,18 @@ export function CaptionsPanel({ project, asset, frame, disabled, claude, google,
   const current = cues.find((cue) => cue.id === selectedCue);
   const timelineCues = useMemo(() => projectCaptions({ ...project, captionsEnabled: true }), [project]);
   const captionStyle = project.captionStyle ?? 'outline';
+  const handledCue = useRef<typeof cueSelection>(undefined);
+  const captionEditor = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!transcript || !asset || cueSelection?.assetId !== asset.id || handledCue.current === cueSelection) return;
+    const index = transcript.cues.findIndex((cue) => cue.id === cueSelection.id);
+    if (index < 0) return;
+    handledCue.current = cueSelection;
+    setPage(Math.floor(index / 80));
+    setSelectedCue(cueSelection.id);
+    const frameRequest = requestAnimationFrame(() => captionEditor.current?.scrollIntoView({ block: 'nearest' }));
+    return () => cancelAnimationFrame(frameRequest);
+  }, [asset, cueSelection, transcript]);
 
   function store(next: Transcript) {
     if (asset) edit({ ...project, transcripts: { ...project.transcripts, [asset.id]: next }, captionsEnabled: true });
@@ -315,9 +327,11 @@ export function CaptionsPanel({ project, asset, frame, disabled, claude, google,
       <label>Typing mode<select value={typing} onChange={(event) => setTyping(event.target.value as typeof typing)}>
         <option value="unicode">Unicode text</option><option value="singlish">Singlish keyboard</option>
       </select></label>
-      {current && transcript && asset && <CueFields key={`${current.id}-${current.text}-${current.start}-${current.end}`} cue={current} limit={asset.frames} typing={typing} save={(cue) => {
-        store({ ...transcript, cues: cues.map((item) => item.id === cue.id ? cue : item).sort((a, b) => a.start - b.start) });
-      }} remove={() => store({ ...transcript, cues: cues.filter((item) => item.id !== current.id) })} />}
+      {current && transcript && asset && <div ref={captionEditor}>
+        <CueFields key={`${current.id}-${current.text}-${current.start}-${current.end}`} cue={current} limit={asset.frames} typing={typing} save={(cue) => {
+          store({ ...transcript, cues: cues.map((item) => item.id === cue.id ? cue : item).sort((a, b) => a.start - b.start) });
+        }} remove={() => store({ ...transcript, cues: cues.filter((item) => item.id !== current.id) })} />
+      </div>}
       <Button variant="outline" className="secondary" disabled={!deepseek} onClick={() => void rewrite('polish')}>Polish with DeepSeek</Button>
       {!deepseek && <small>Configure DeepSeek in provider settings to polish caption text.</small>}
       <label>Translate to<input value={target} maxLength={80} onChange={(event) => setTarget(event.target.value)} /></label>

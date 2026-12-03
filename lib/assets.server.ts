@@ -46,6 +46,7 @@ export async function saveAsset(name: string, writeSource: (file: string) => Pro
     let frames = Math.round(duration * FPS);
     let native = false;
     let alpha = false;
+    let size: Pick<Asset, 'width' | 'height'> = {};
     if (kind === 'video') {
       const video = join(folder, 'video.mp4');
       const marked = Object.entries(picture?.tags ?? {}).some(([key, value]) => key.toLowerCase() === 'alpha_mode' && value === '1');
@@ -57,12 +58,14 @@ export async function saveAsset(name: string, writeSource: (file: string) => Pro
           '-c', 'copy', '-movflags', '+faststart', video]);
         const nativeDuration = Number((await probe(video)).streams?.find(({ codec_type }) => codec_type === 'video')?.duration);
         if (nativeDuration > 0) frames = Math.round(nativeDuration * FPS);
+        size = { width: picture?.width, height: picture?.height };
       } else {
         await normalize(source, video, Boolean(sound), duration > 30 * 60);
-        const normalized = await probe(video);
-        frames = Number(normalized.streams?.find(({ codec_type }) => codec_type === 'video')?.nb_frames);
+        const normalized = (await probe(video)).streams?.find(({ codec_type }) => codec_type === 'video');
+        frames = Number(normalized?.nb_frames);
+        size = { width: normalized?.width, height: normalized?.height };
       }
-      await ffmpeg(['-i', video, '-frames:v', '1', '-vf', 'scale=320:180', join(folder, 'poster.jpg')]);
+      await ffmpeg(['-i', video, '-frames:v', '1', '-vf', 'scale=320:180:force_original_aspect_ratio=decrease:force_divisible_by=2', join(folder, 'poster.jpg')]);
       if (alpha) {
         const decode = marked && picture?.codec_name === 'vp9' ? ['-c:v', 'libvpx-vp9'] :
           marked && picture?.codec_name === 'vp8' ? ['-c:v', 'libvpx'] : [];
@@ -87,7 +90,7 @@ export async function saveAsset(name: string, writeSource: (file: string) => Pro
     if (!Number.isSafeInteger(frames) || frames < (kind === 'image' ? 0 : 1) || frames > MAX_FRAMES) {
       throw new Error('Media has an invalid duration.');
     }
-    const asset: Asset = { id, name, frames, kind, attribution, ...(native ? { native: true, width: picture?.width, height: picture?.height } : {}), ...(alpha ? { alpha: true } : {}) };
+    const asset: Asset = { id, name, frames, kind, attribution, ...size, ...(native ? { native: true } : {}), ...(alpha ? { alpha: true } : {}) };
     if (!localSource) await rm(source);
     await writeFile(join(folder, 'asset.json'), JSON.stringify(asset));
     return asset;

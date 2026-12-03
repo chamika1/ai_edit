@@ -6,6 +6,15 @@ import { assetUrl, FPS, layout, lengthOf, timecode, type Asset } from '@/lib/pro
 import { layerKinds, type Cue, type Layer } from '@/lib/studio';
 import { layerNames } from './studio-controls';
 
+export type TrimTarget = { id: string; kind: 'clip' | 'layer'; edge: 'start' | 'end' };
+export type TrackTrim = TrimTarget & { start: number; end: number };
+
+function TrimGrips({ id, kind }: Pick<TrimTarget, 'id' | 'kind'>) {
+  return (['start', 'end'] as const).map((edge) => <button className="trim-grip" type="button" key={edge}
+    aria-label={`Trim ${kind} ${edge}`} title={`Trim ${edge} · drag or use arrow keys`}
+    data-trim={edge} data-trim-kind={kind} data-trim-id={id} />);
+}
+
 type Tracks = {
   entries: ReturnType<typeof layout>;
   assets: Map<string, Asset>;
@@ -14,56 +23,74 @@ type Tracks = {
   selectedClip?: string;
   selectedLayer?: string;
   rulerFrames: number;
+  trim?: TrackTrim;
   disabled: boolean;
 };
 
 export const TimelineTracks = memo(function TimelineTracks({
-  entries, assets, cues, layers, selectedClip, selectedLayer, rulerFrames, disabled,
+  entries, assets, cues, layers, selectedClip, selectedLayer, rulerFrames, trim, disabled,
 }: Tracks) {
   const percent = (frames: number) => `${frames / rulerFrames * 100}%`;
+  const ghosts = (kind: 'clip' | 'layer', ids: string[]) => {
+    if (!trim || trim.kind !== kind || !ids.includes(trim.id)) return null;
+    const left = Math.max(0, trim.start);
+    return <span className="trim-ghost" data-edge={trim.edge} aria-hidden="true"
+      style={{ left: percent(left), width: percent(Math.max(1, Math.min(rulerFrames, trim.end) - left)) }} />;
+  };
   return <>
     <div className="lane video-lane">
       {entries.map((entry) => {
         const asset = assets.get(entry.clip.assetId);
-        return <button key={entry.clip.id} className={`clip ${selectedClip === entry.clip.id ? 'selected' : ''}`}
-          style={{
-            left: percent(entry.start), width: percent(lengthOf(entry.clip)),
-            backgroundImage: `url("${assetUrl(entry.clip.assetId, 'poster')}")`,
-          }}
+        const selected = selectedClip === entry.clip.id;
+        return <div key={entry.clip.id} className="track-position" style={{ left: percent(entry.start), width: percent(lengthOf(entry.clip)) }}>
+          <button className={`clip ${selected ? 'selected' : ''}`}
+          style={{ backgroundImage: `url("${assetUrl(entry.clip.assetId, 'poster')}")` }}
           aria-label={`Select ${asset?.name ?? 'clip'} at ${timecode(entry.start)}`}
           aria-current={selectedClip === entry.clip.id ? 'true' : undefined}
           title={`${asset?.name ?? 'Clip'} · ${timecode(lengthOf(entry.clip))}`}
-          draggable={!disabled} data-clip={entry.clip.id} data-frame={entry.start}
+          draggable={!disabled} data-clip={entry.clip.id} data-frame={entry.start} data-end={entry.end}
           onDragStart={(event) => {
             event.dataTransfer.effectAllowed = 'move';
             event.dataTransfer.setData('application/x-ai-clip', entry.clip.id);
           }}>
-          <span><Film size={13} /> {asset?.name}</span>
-        </button>;
+            <span><Film size={13} /> {asset?.name}</span>
+          </button>
+          {selected && !disabled && <TrimGrips id={entry.clip.id} kind="clip" />}
+        </div>;
       })}
+      {trim?.kind === 'clip' && ghosts('clip', entries.map(({ clip }) => clip.id))}
       {!entries.length && <span className="lane-empty">Imported videos appear on this track</span>}
     </div>
     {!!entries.length && <>
       <div className="lane compact" aria-label="Captions track">
         {cues.map((cue) => <button key={cue.id} className="track-item caption-item" title={cue.text}
           style={{ left: percent(cue.start), width: percent(cue.end - cue.start) }}
-          data-cue={cue.id} data-frame={cue.start}>{cue.text}</button>)}
+          data-cue={cue.id} data-frame={cue.start} data-end={cue.end}>{cue.text}</button>)}
       </div>
-      {layerKinds.map((kind) => <div key={kind} className="lane compact" aria-label={layerNames[kind]} data-layer-kind={kind}>
-        {layers?.filter((layer) => layer.kind === kind).map((layer) => <button key={layer.id}
-          className={`track-item ${kind}-item ${layer.id === selectedLayer ? 'selected' : ''}`}
-          draggable={!disabled} data-layer={layer.id} data-frame={layer.start}
-          onDragStart={(event) => {
-            const bounds = event.currentTarget.getBoundingClientRect();
-            const grip = Math.max(0, Math.round((event.clientX - bounds.left) / bounds.width * (layer.end - layer.start)));
-            event.dataTransfer.effectAllowed = 'move';
-            event.dataTransfer.setData('application/x-ai-layer', layer.id);
-            event.dataTransfer.setData('application/x-ai-layer-offset', String(grip));
-          }}
-          style={{ left: percent(layer.start), width: percent(layer.end - layer.start) }}>
-          {layer.kind === 'text' ? layer.text : 'assetId' in layer ? assets.get(layer.assetId)?.name : layer.look}
-        </button>)}
-      </div>)}
+      {layerKinds.map((kind) => {
+        const track = layers?.filter((layer) => layer.kind === kind) ?? [];
+        return <div key={kind} className="lane compact" aria-label={layerNames[kind]} data-layer-kind={kind}>
+          {track.map((layer) => {
+            const selected = layer.id === selectedLayer;
+            return <div key={layer.id} className="track-position" style={{ left: percent(layer.start), width: percent(layer.end - layer.start) }}>
+              <button className={`track-item ${kind}-item ${selected ? 'selected' : ''}`}
+                draggable={!disabled} data-layer={layer.id} data-frame={layer.start} data-end={layer.end}
+                aria-current={selected ? 'true' : undefined}
+                onDragStart={(event) => {
+                  const bounds = event.currentTarget.getBoundingClientRect();
+                  const grip = Math.max(0, Math.round((event.clientX - bounds.left) / bounds.width * (layer.end - layer.start)));
+                  event.dataTransfer.effectAllowed = 'move';
+                  event.dataTransfer.setData('application/x-ai-layer', layer.id);
+                  event.dataTransfer.setData('application/x-ai-layer-offset', String(grip));
+                }}>
+                {layer.kind === 'text' ? layer.text : 'assetId' in layer ? assets.get(layer.assetId)?.name : layer.look}
+              </button>
+              {selected && !disabled && <TrimGrips id={layer.id} kind="layer" />}
+            </div>;
+          })}
+          {trim?.kind === 'layer' && ghosts('layer', track.map((layer) => layer.id))}
+        </div>;
+      })}
     </>}
   </>;
 });

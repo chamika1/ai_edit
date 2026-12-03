@@ -45,7 +45,7 @@ export async function ffmpeg(args: string[], cwd?: string) {
   ], { cwd, timeout: 12 * 60 * 60_000, maxBuffer: 1024 * 1024 });
 }
 
-export const dimensions = 'scale=1280:720:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1';
+export const dimensions = "scale=w='max(2,trunc(min(1280,720*dar)/2)*2)':h='max(2,trunc(min(720,1280/dar)/2)*2)',setsar=1";
 
 export const encoding = [
   '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',

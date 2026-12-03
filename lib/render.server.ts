@@ -3,8 +3,8 @@ import { join, resolve } from 'node:path';
 import { alphaPath, sourcePath } from './assets.server';
 import { dimensions, encoding, ffmpeg } from './media.server';
 import { type Asset, type Project, FPS, layout, lengthOf } from './project';
-import { type AudioLayer, type VideoLayer, type ExportOptions, type Look, clipBounds, renderSize, seconds } from './studio';
-import { overlayProps } from './visuals';
+import { type AudioLayer, type VideoLayer, type ExportOptions, type FrameFit, type Look, renderSize, seconds } from './studio';
+import { overlayProps, type OverlayProps } from './visuals';
 import { captionAss } from './subtitles.server';
 import { runPython, runTool } from './tools.server';
 
@@ -29,25 +29,35 @@ export const outputTypes = {
   transparent: { extension: 'webm', mime: 'video/webm' },
 };
 
-function subjectCrop(clip: Project['tracks'][0]['clips'][number], width: number, height: number) {
-  if (!clip.options?.reframe || width >= height * 16 / 9) {
+function frameVideo(clip: Project['tracks'][0]['clips'][number], width: number, height: number, fit: FrameFit) {
+  const reframe = clip.options?.reframe && width < height * 16 / 9;
+  if (!reframe && fit === 'fit') {
     return `scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
   }
-  const span = Math.round(720 * width / height / 2) * 2;
-  const samples = (clip.options.faces ?? []).filter((face) => face.id === (clip.options?.subject ?? clip.options?.faces?.[0]?.id));
+  const options = clip.options;
+  const samples = reframe ? (options?.faces ?? []).filter((face) => face.id === (options?.subject ?? options?.faces?.[0]?.id)) : [];
   const stride = Math.max(1, Math.ceil(samples.length / 80));
   const keyframes = samples.filter((_, index) => index % stride === 0);
-  const x = (sample: typeof samples[number]) => clipBounds(Math.round((sample.x + sample.w / 2) * 1280 - span / 2), 0, 1280 - span);
-  let expression = String(keyframes.length ? x(keyframes.at(-1)!) : (1280 - span) / 2);
-  for (let index = keyframes.length - 2; index >= 0; index--) {
-    const a = keyframes[index];
-    const b = keyframes[index + 1];
-    if (b.frame <= a.frame) continue;
-    const begin = a.frame - clip.inFrame;
-    const end = b.frame - clip.inFrame;
-    expression = `if(lt(n,${end}),${x(a)}+(${x(b) - x(a)})*clip((n-(${begin}))/${end - begin},0,1),${expression})`;
+
+  function axis(coordinate: 'x' | 'y') {
+    const horizontal = coordinate === 'x';
+    const size = horizontal ? 'iw' : 'ih';
+    const output = horizontal ? 'ow' : 'oh';
+    const coverage = horizontal ? 'min(1,iw*9/(ih*16))' : 'min(1,ih*16/(iw*9))';
+    const center = (sample: typeof samples[number]) => sample[coordinate] + sample[horizontal ? 'w' : 'h'] / 2;
+    if (!keyframes.length) return `(${size}-${output})/2`;
+    let position = String(center(keyframes.at(-1)!));
+    for (let index = keyframes.length - 2; index >= 0; index--) {
+      const a = keyframes[index];
+      const b = keyframes[index + 1];
+      if (b.frame <= a.frame) continue;
+      const begin = a.frame - clip.inFrame;
+      position = `if(lt(n,${b.frame - clip.inFrame}),${center(a)}+(${center(b) - center(a)})*clip((n-(${begin}))/${b.frame - a.frame},0,1),${position})`;
+    }
+    return `clip(((${position}-.5)/${coverage}+.5)*${size}-${output}/2,0,${size}-${output})`;
   }
-  return `crop=${span}:720:x='${expression}':y=0,scale=${width}:${height},setsar=1`;
+
+  return `scale=${width}:${height}:force_original_aspect_ratio=increase:force_divisible_by=2,crop=${width}:${height}:x='${axis('x')}':y='${axis('y')}',setsar=1`;
 }
 
 async function baseVideo(project: Project, assets: Map<string, Asset>, folder: string, frames: number, width: number, height: number) {
@@ -115,7 +125,7 @@ async function baseVideo(project: Project, assets: Map<string, Asset>, folder: s
       `[${visual}:v]${[
         ...(native ? ['fps=30', dimensions] : []),
         `trim=start_frame=${visualIn}:end_frame=${visualIn + span}`, 'setpts=PTS-STARTPTS',
-        subjectCrop(clip, width, height), ...treatments, 'format=yuv444p', 'fps=30', 'settb=1/30',
+        frameVideo(clip, width, height, project.frameFit ?? 'fit'), ...treatments, 'format=yuv444p', 'fps=30', 'settb=1/30',
       ].join(',')}[clip${i}]`,
       `[${audio}:a]${[
         ...(asset.native ? ['aresample=48000', 'aformat=channel_layouts=stereo'] : []),
@@ -215,11 +225,21 @@ async function baseVideo(project: Project, assets: Map<string, Asset>, folder: s
   return output;
 }
 
-async function graphics(project: Project, assets: Map<string, Asset>, folder: string, width: number, height: number, frames: number, segment = 0) {
-  const props = overlayProps(project);
-  props.cues = props.cues.filter((cue) => cue.start < frames);
-  props.layers = props.layers.filter((layer) => layer.start < frames).map((layer) => ({ ...layer }));
+async function graphics(overlay: OverlayProps, assets: Map<string, Asset>, folder: string, width: number, height: number,
+  start: number, end: number, segment = 0) {
+  const props = {
+    ...overlay,
+    cues: overlay.cues.filter((cue) => cue.start < end && cue.end > start).map((cue) => ({
+      ...cue, start: cue.start - start, end: cue.end - start,
+      words: cue.words?.map((word) => ({ ...word, start: word.start - start, end: word.end - start })),
+    })),
+    layers: overlay.layers.filter((layer) => layer.start < end && layer.end > start).map((layer) => ({
+      ...layer, start: layer.start - start, end: layer.end - start,
+      keys: layer.keys?.map((key) => ({ ...key, frame: key.frame - start })),
+    })),
+  };
   if (!props.cues.length && !props.layers.length) return null;
+  const frames = end - start;
 
   const imageSources: Record<string, string> = {};
   let imageBytes = 0;
@@ -268,37 +288,30 @@ export async function renderTimeline({ project, assets, total }: {
   project: Project; assets: Map<string, Asset>; total: number;
 }, folder: string, options: ExportOptions) {
   const frames = options.format === 'gif' ? Math.min(total, 30 * FPS) : total;
-  const [width, height] = renderSize(project.ratio ?? '16:9', options.resolution);
+  const [width, height] = renderSize(project.ratio ?? '16:9', options.resolution, options.format);
   // Long caption tracks stream through libass instead of rendering an entire film as PNGs in Chromium.
   const long = frames > 180 * FPS && options.format !== 'transparent';
   const props = overlayProps(project);
   const longCaptions = long && props.cues.length > 0;
   if (options.format === 'transparent') {
-    const overlay = await graphics(project, assets, folder, width, height, frames);
+    const overlay = await graphics(props, assets, folder, width, height, 0, frames);
     if (!overlay) throw new Error('Add a title, image or captions to export a transparent graphics layer.');
     return overlay;
   }
 
   const graphicsSegments: { start: number; file: string }[] = [];
-  if (long) {
-    const windows: { start: number; end: number }[] = [];
-    for (const layer of props.layers.filter((layer) => layer.start < frames).sort((a, b) => a.start - b.start)) {
-      const end = Math.min(frames, layer.end);
-      const previous = windows.at(-1);
-      if (previous && layer.start - previous.end < FPS) previous.end = Math.max(previous.end, end);
-      else windows.push({ start: layer.start, end });
-    }
-    for (const [index, window] of windows.entries()) {
-      const layers = props.layers.filter((layer) => layer.start < window.end && layer.end > window.start).map((layer) => ({
-        ...layer, start: layer.start - window.start, end: layer.end - window.start,
-        keys: layer.keys?.map((key) => ({ ...key, frame: key.frame - window.start })),
-      }));
-      const file = await graphics({ ...project, captionsEnabled: false, layers }, assets, folder, width, height, window.end - window.start, index);
-      if (file) graphicsSegments.push({ start: window.start, file });
-    }
-  } else {
-    const file = await graphics(project, assets, folder, width, height, frames);
-    if (file) graphicsSegments.push({ start: 0, file });
+  const overlay = longCaptions ? { ...props, cues: [] } : props;
+  const windows: { start: number; end: number }[] = [];
+  const spans = [...overlay.layers, ...overlay.cues].filter((item) => item.start < frames).sort((a, b) => a.start - b.start);
+  for (const span of spans) {
+    const end = Math.min(span.end, frames);
+    const previous = windows.at(-1);
+    if (previous && span.start - previous.end < (long ? FPS : 5 * FPS)) previous.end = Math.max(previous.end, end);
+    else windows.push({ start: span.start, end });
+  }
+  for (const [index, window] of windows.entries()) {
+    const file = await graphics(overlay, assets, folder, width, height, window.start, window.end, index);
+    if (file) graphicsSegments.push({ start: window.start, file });
   }
   const base = await baseVideo(project, assets, folder, frames, width, height);
   if (!graphicsSegments.length && !longCaptions && options.format === 'mp4') return base;
@@ -325,7 +338,7 @@ export async function renderTimeline({ project, assets, total }: {
     source = '[captioned]';
   }
   if (options.format === 'gif') {
-    filters.push(`${source}fps=15,scale='min(720,iw)':-2,split[ga][gb]`, '[ga]palettegen=stats_mode=diff[p]', '[gb][p]paletteuse[gif]');
+    filters.push(`${source}fps=15,split[ga][gb]`, '[ga]palettegen=stats_mode=diff[p]', '[gb][p]paletteuse[gif]');
     await ffmpeg([...args, '-filter_complex', filters.join(';'), '-map', '[gif]', '-loop', '0', output], folder);
     return output;
   }

@@ -349,7 +349,8 @@ export async function editWithClaude(initial: Project, prompt: string, mode: 'qu
       const end = Math.min(total, time(data.end));
       if (generated >= 2 || end <= start) throw new Error('Each edit supports up to two generated images with valid timing.');
       generated++;
-      const asset: Asset = await generateImage(data.prompt.slice(0, 1500), data.lowerThird ? '16:9' : project.ratio ?? '16:9');
+      const artworkRatio = project.ratio === '4:5' ? '9:16' : project.ratio ?? '16:9';
+      const asset: Asset = await generateImage(data.prompt.slice(0, 1500), data.lowerThird ? '16:9' : artworkRatio);
       project = {
         ...project, assets: [...project.assets, asset],
         layers: [...(project.layers ?? []), {

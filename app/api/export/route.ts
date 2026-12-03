@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { mediaRoot, reserveJob, serveFile } from '@/lib/media.server';
 import { validateProject } from '@/lib/project.server';
 import { outputTypes, renderTimeline } from '@/lib/render.server';
-import { type ExportOptions, formats } from '@/lib/studio';
+import { type ExportOptions, formats, resolutions } from '@/lib/studio';
 import { startJob } from '@/lib/jobs.server';
 import { readJson } from '@/lib/tools.server';
 
@@ -18,7 +18,7 @@ export async function POST(request: Request) {
     const raw = await readJson(request, 36_000_000);
     const timeline = await validateProject(raw.project ?? raw);
     const format = formats.includes(raw.format) ? raw.format as ExportOptions['format'] : 'mp4';
-    const resolution = raw.resolution === 1080 || raw.resolution === 2160 ? raw.resolution : 720;
+    const resolution = resolutions.includes(raw.resolution) ? raw.resolution as ExportOptions['resolution'] : 720;
     if (raw.queued === true) {
       const id = startJob('Rendering timeline', async () => {
         const folder = await mkdtemp(join(await mediaRoot(), 'export-'));

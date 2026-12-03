@@ -1,6 +1,6 @@
 import { readAsset } from './media.server';
 import { type Asset, type Project, MAX_CLIPS, MAX_FRAMES, layout } from './project';
-import { animations, looks, masks, ratios, styles, transitions, videoBlends } from './studio';
+import { animations, frameFits, looks, masks, ratios, styles, transitions, videoBlends } from './studio';
 
 export function numberIn(value: unknown, low: number, high: number) {
   return typeof value === 'number' && Number.isFinite(value) && value >= low && value <= high;
@@ -28,6 +28,7 @@ export async function validateProject(value: unknown): Promise<{ project: Projec
   check(raw?.version === 1 && Array.isArray(raw.tracks) && raw.tracks.length === 1 && raw.tracks[0]?.type === 'video'
     && Array.isArray(raw.tracks[0].clips), 'Invalid project document.');
   check(raw.ratio === undefined || ratios.includes(raw.ratio), 'Invalid aspect ratio.');
+  check(raw.frameFit === undefined || frameFits.includes(raw.frameFit), 'Invalid canvas framing.');
   check(raw.captionStyle === undefined || styles.includes(raw.captionStyle), 'Invalid caption style.');
   check(raw.goldenLine === undefined || (typeof raw.goldenLine === 'string' && raw.goldenLine.length <= 1500), 'Invalid style profile.');
   const clips = raw.tracks[0].clips;

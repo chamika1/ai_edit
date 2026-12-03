@@ -34,7 +34,17 @@ indexed = [([sample["frame"] for sample in samples], samples) for samples in tra
 cv2.setNumThreads(2)
 capture = cv2.VideoCapture(source)
 capture.set(cv2.CAP_PROP_POS_FRAMES, start)
-writer = cv2.VideoWriter(output, cv2.VideoWriter_fourcc(*"mp4v"), 30, (1280, 720))
+source_width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
+source_height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
+if not source_width or not source_height:
+    raise RuntimeError("Could not read video dimensions")
+# Face samples are normalized to the centered 640×360 analysis canvas.
+scan_scale = min(640 / source_width, 360 / source_height)
+scan_width, scan_height = round(source_width * scan_scale), round(source_height * scan_scale)
+scan_x, scan_y = (640 - scan_width) // 2, (360 - scan_height) // 2
+mask_scale = min(320 / source_width, 320 / source_height)
+mask_size = (max(1, round(source_width * mask_scale)), max(1, round(source_height * mask_scale)))
+writer = cv2.VideoWriter(output, cv2.VideoWriter_fourcc(*"mp4v"), 30, (source_width, source_height))
 if not writer.isOpened():
     raise RuntimeError("Failed to create face-effect video")
 
@@ -45,11 +55,11 @@ for frame in range(start, end):
         break
     if segmenter is not None:
         if subject_mask is None or (frame - start) % 2 == 0:
-            small = cv2.resize(image, (320, 180), interpolation=cv2.INTER_AREA)
+            small = cv2.resize(image, mask_size, interpolation=cv2.INTER_AREA)
             rgb = mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(small, cv2.COLOR_BGR2RGB))
             segmentation = segmenter.segment_for_video(rgb, frame * 1000 // 30)
             mask = segmentation.confidence_masks[-1].numpy_view()
-            updated = cv2.resize(np.clip((mask - .35) / .4, 0, 1), (1280, 720))[:, :, None]
+            updated = cv2.resize(np.clip((mask - .35) / .4, 0, 1), (source_width, source_height))[:, :, None]
             subject_mask = updated if subject_mask is None else updated * .82 + subject_mask * .18
         replacement = cv2.GaussianBlur(image, (0, 0), 15) if background == "blur" else 0
         image = np.round(image * subject_mask + replacement * (1 - subject_mask)).astype(np.uint8)
@@ -65,8 +75,12 @@ for frame in range(start, end):
         if span > 18 and abs(frame - right["frame"]) < abs(frame - left["frame"]):
             left = right
         x, y, w, h = [left[k] + (right[k] - left[k]) * alpha for k in ("x", "y", "w", "h")]
-        x0, x1 = max(0, round(x * 1280)), min(1280, round((x + w) * 1280))
-        y0, y1 = max(0, round(y * 720)), min(720, round((y + h) * 720))
+        x0 = max(0, round((x * 640 - scan_x) * source_width / max(1, scan_width)))
+        x1 = min(source_width, round(((x + w) * 640 - scan_x) * source_width / max(1, scan_width)))
+        y0 = max(0, round((y * 360 - scan_y) * source_height / max(1, scan_height)))
+        y1 = min(source_height, round(((y + h) * 360 - scan_y) * source_height / max(1, scan_height)))
+        if x1 <= x0 or y1 <= y0:
+            continue
         area = image[y0:y1, x0:x1]
         if area.size == 0:
             continue

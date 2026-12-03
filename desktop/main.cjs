@@ -1,10 +1,11 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, shell } = require('electron');
 const { spawn } = require('node:child_process');
-const { randomBytes } = require('node:crypto');
-const { readFile, writeFile, rename, mkdir } = require('node:fs/promises');
-const { existsSync } = require('node:fs');
-const { join, delimiter, dirname } = require('node:path');
+const { randomBytes, randomUUID } = require('node:crypto');
+const { readFile, writeFile, rename, mkdir, rm, stat } = require('node:fs/promises');
+const { createWriteStream, existsSync } = require('node:fs');
+const { join, delimiter, dirname, extname, isAbsolute } = require('node:path');
 const { createInterface } = require('node:readline');
+const { pipeline } = require('node:stream/promises');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const port = process.env.DESKTOP_PORT || '32143';
@@ -14,6 +15,23 @@ let server;
 let mainWindow;
 let settingsWindow;
 let saved = Promise.resolve();
+let pendingExport;
+
+function exportFolderFile() { return join(app.getPath('userData'), 'export-folder.json'); }
+
+async function getExportFolder() {
+  try {
+    const folder = JSON.parse(await readFile(exportFolderFile(), 'utf8'));
+    if (typeof folder === 'string' && isAbsolute(folder) && (await stat(folder)).isDirectory()) return folder;
+  } catch { /* Use Downloads when a saved folder is unavailable. */ }
+  return app.getPath('downloads');
+}
+
+async function rememberExportFolder(folder) {
+  await mkdir(app.getPath('userData'), { recursive: true });
+  await writeFile(exportFolderFile(), JSON.stringify(folder), { mode: 0o600 });
+  return folder;
+}
 
 function encryptedStorage() {
   return safeStorage.isEncryptionAvailable() &&
@@ -120,6 +138,53 @@ async function importFile(file) {
   return response.json();
 }
 ipcMain.handle('editor:settings', (event) => { validEditor(event); openSettings(); });
+ipcMain.handle('editor:export-folder', (event) => { validEditor(event); return getExportFolder(); });
+ipcMain.handle('editor:choose-export-folder', async (event) => {
+  validEditor(event);
+  const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+    title: 'Choose default export folder', defaultPath: await getExportFolder(), properties: ['openDirectory', 'createDirectory'],
+  });
+  return canceled || !filePaths[0] ? null : rememberExportFolder(filePaths[0]);
+});
+ipcMain.handle('editor:choose-export-file', async (event, format) => {
+  validEditor(event);
+  pendingExport = undefined;
+  const extension = format === 'transparent' ? 'webm' : format;
+  if (!['mp4', 'mov', 'webm', 'gif'].includes(extension)) throw new Error('Choose a valid export format.');
+  const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+    title: 'Save video export',
+    defaultPath: join(await getExportFolder(), `AI Edit export.${extension}`),
+    filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+  });
+  if (canceled || !filePath) return null;
+  const suffix = extname(filePath);
+  if (suffix.toLowerCase() !== `.${extension}`) throw new Error(`Save the export with the .${extension} extension.`);
+  const id = randomUUID();
+  pendingExport = { id, filePath };
+  return id;
+});
+ipcMain.handle('editor:write-export', async (event, id, download) => {
+  validEditor(event);
+  if (!pendingExport || pendingExport.id !== id ||
+    typeof download !== 'string' || !/^\/api\/jobs\/[0-9a-f-]{36}\/download$/.test(download)) {
+    throw new Error('Choose a destination for this export.');
+  }
+  const { filePath } = pendingExport;
+  pendingExport = undefined;
+  const part = join(dirname(filePath), `.ai-edit-${randomUUID()}.part`);
+  try {
+    const response = await fetch(`${origin}${download}`, { redirect: 'error' });
+    if (!response.ok || !response.body) throw new Error('The rendered video is unavailable.');
+    await pipeline(response.body, createWriteStream(part, { flags: 'wx', mode: 0o600 }));
+    await rename(part, filePath);
+    await rememberExportFolder(dirname(filePath)).catch(() => undefined);
+    return dirname(filePath);
+  } catch (error) {
+    await rm(part, { force: true }).catch(() => undefined);
+    if (error.message === 'The rendered video is unavailable.') throw error;
+    throw new Error('Could not write the export to the selected folder.');
+  }
+});
 ipcMain.handle('editor:project-load', async (event) => {
   validEditor(event);
   try { return await readFile(join(app.getPath('userData'), 'project.json'), 'utf8'); }

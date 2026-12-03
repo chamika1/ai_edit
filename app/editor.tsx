@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { memo, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import {
   Clapperboard, Download, Film, FolderOpen, Maximize, Pause, Play,
   Plus, Redo2, Scissors, SkipBack, SkipForward, Trash2, Undo2, Upload, Video,
@@ -13,7 +13,7 @@ import {
 } from '@/lib/project';
 
 import { AgentPanel, AudioPreview, CaptionsPanel, ClipEffects, CreatePanel, LayerInspector, ReelsPanel, VideoOverlayPreview, layerIcons, layerNames, post, waitForJob, type Proposal, type Settings } from './studio-controls';
-import { clipBounds, defaultExport, defaultTransform, formats, layerKinds, ratios, type ExportOptions, type FaceBox, type Layer } from '@/lib/studio';
+import { clipBounds, defaultExport, defaultTransform, faceFocus, formats, layerKinds, ratioPresets, ratios, renderSize, resolutions, type ExportOptions, type FaceBox, type Layer } from '@/lib/studio';
 import { mediaKind } from '@/lib/asset-types';
 import { loadStudioFont } from '@/lib/studio-fonts';
 import { OverlayFrame, overlayProps } from '@/lib/visuals';
@@ -28,11 +28,21 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { applyTemplate, type TemplateId } from '@/lib/templates';
 import { ProjectName, TimeJump, ToolButton, WorkspaceMode } from './editor-controls';
-import { TimelineRuler, TimelineTracks } from './timeline-view';
+import { TimelineRuler, TimelineTracks, type TrackTrim, type TrimTarget } from './timeline-view';
 
 declare global {
   interface Window {
-    desktopEditor?: { chooseMedia: () => Promise<{ id?: string; error?: string }>; importDroppedFile: (file: File) => Promise<{ id?: string; error?: string }>; settings: () => Promise<void>; loadProject: () => Promise<string | null>; saveProject: (json: string) => Promise<void> };
+    desktopEditor?: {
+      chooseMedia: () => Promise<{ id?: string; error?: string }>;
+      importDroppedFile: (file: File) => Promise<{ id?: string; error?: string }>;
+      settings: () => Promise<void>;
+      exportFolder: () => Promise<string>;
+      chooseExportFolder: () => Promise<string | null>;
+      chooseExportFile: (format: ExportOptions['format']) => Promise<string | null>;
+      writeExport: (selection: string, download: string) => Promise<string>;
+      loadProject: () => Promise<string | null>;
+      saveProject: (json: string) => Promise<void>;
+    };
   }
 }
 
@@ -108,8 +118,13 @@ export default function Editor() {
   const project = draft?.changed ? draft.project : history.current;
   const [tab, setTab] = useState<EditorTab>('clip');
   const [layerId, setLayerId] = useState('');
+  const [cueSelection, setCueSelection] = useState<{ assetId: string; id: string }>();
+  const [trimPreview, setTrimPreview] = useState<TrackTrim>();
+  const trimDrag = useRef<{ pointer: number; clientX: number; scale: number; target: TrimTarget } | null>(null);
   const [providers, setProviders] = useState<Settings>({ claude: false, gemini: false, references: false, googleStt: false, deepseek: false });
   const [exportOptions, setExportOptions] = useState<ExportOptions>(defaultExport);
+  const [exportFolder, setExportFolder] = useState('');
+  const [saveStatus, setSaveStatus] = useState('');
   const [rendered, setRendered] = useState('');
   const [desktop, setDesktop] = useState(false);
   const overlay = useMemo(() => overlayProps(project), [project]);
@@ -120,12 +135,19 @@ export default function Editor() {
     return overlay.cues.filter((_, index) => index % stride === 0);
   }, [overlay.cues]);
   useEffect(() => {
-    setDesktop(Boolean(window.desktopEditor));
+    const editor = window.desktopEditor;
+    setDesktop(Boolean(editor));
+    if (editor) void editor.exportFolder().then(setExportFolder).catch(() => undefined);
     const refresh = () => { void fetch('/api/settings', { cache: 'no-store' }).then((response) => response.json()).then(setProviders).catch(() => undefined); };
     refresh();
     window.addEventListener('focus', refresh);
     return () => window.removeEventListener('focus', refresh);
   }, []);
+  useEffect(() => {
+    if (!saveStatus) return;
+    const timer = setTimeout(() => setSaveStatus(''), 6000);
+    return () => clearTimeout(timer);
+  }, [saveStatus]);
   const timeline = useMemo(() => layout(project), [project]);
   const total = timeline.at(-1)?.end ?? 0;
   const selectedLayer = project.layers?.find((layer) => layer.id === layerId);
@@ -347,10 +369,23 @@ export default function Editor() {
 
   async function exportVideo(asPreview = false) {
     if (!total) return;
-    const url = await runJob(asPreview ? 'Rendering preview…' : 'Rendering export…', async () => {
+    const editor = asPreview ? undefined : window.desktopEditor;
+    setSaveStatus('');
+    const url = await runJob(asPreview ? 'Rendering preview…' : editor ? 'Choose where to save…' : 'Rendering export…', async () => {
       const options = asPreview ? defaultExport : exportOptions;
+      const destination = editor ? await editor.chooseExportFile(options.format) : null;
+      if (editor && !destination) return;
+      if (editor) setBusy('Rendering export…');
       const { id } = await post<{ id: string }>('export', { project, ...options, queued: true });
-      return (await waitForJob(id)).download;
+      const { download } = await waitForJob(id);
+      if (!download) throw new Error('The rendered video is unavailable.');
+      if (editor && destination) {
+        setBusy('Saving export…');
+        setExportFolder(await editor.writeExport(destination, download));
+        setSaveStatus('Export saved');
+        return;
+      }
+      return download;
     });
     if (!url) return;
     if (asPreview) setRendered(`${url}?preview=1`);
@@ -360,6 +395,11 @@ export default function Editor() {
       link.download = '';
       link.click();
     }
+  }
+
+  async function chooseExportFolder() {
+    const folder = await runJob('Choose the export folder…', async () => window.desktopEditor?.chooseExportFolder());
+    if (folder) setExportFolder(folder);
   }
 
   function changeLayer(next: Layer) {
@@ -486,6 +526,83 @@ export default function Editor() {
     changeLayer(moved);
   }
 
+  function trimTimeline(target: TrimTarget, delta: number, commit: boolean) {
+    if (disabled) return;
+    const entry = target.kind === 'clip' ? timeline.find(({ clip }) => clip.id === target.id) : undefined;
+    if (entry) {
+      const { clip, start } = entry;
+      const asset = assets.get(clip.assetId);
+      if (!asset) return;
+      const limit = Math.min(asset.frames, clip.inFrame + MAX_FRAMES - total + lengthOf(clip));
+      const first = target.edge === 'start'
+        ? clipBounds(clip.inFrame + delta, Math.max(0, clip.outFrame - MAX_FRAMES + total - lengthOf(clip)), clip.outFrame - 1)
+        : clip.inFrame;
+      const last = target.edge === 'end' ? clipBounds(clip.outFrame + delta, first + 1, limit) : clip.outFrame;
+      if (commit) {
+        const next = trimClip(project, clip.id, first, last);
+        if (next !== project) {
+          editProject(next);
+          setPosition(target.edge === 'start' ? start : start + last - first - 1);
+        }
+      } else {
+        setTrimPreview({ ...target, start: start + first - clip.inFrame, end: start + last - clip.inFrame });
+        seek(clipBounds(start + (target.edge === 'start' ? first : last - 1) - clip.inFrame, start, entry.end - 1), false);
+      }
+      return;
+    }
+
+    const layer = project.layers?.find((item) => item.id === target.id);
+    if (!layer || target.kind !== 'layer') return;
+    const media = layer.kind === 'video' || layer.kind === 'audio' ? layer : undefined;
+    const maximum = media ? Math.min(MAX_FRAMES, layer.start + (assets.get(media.assetId)?.frames ?? 0) - media.inFrame) : MAX_FRAMES;
+    const start = target.edge === 'start'
+      ? clipBounds(layer.start + delta, media ? Math.max(0, layer.start - media.inFrame) : 0, layer.end - 1)
+      : layer.start;
+    const end = target.edge === 'end' ? clipBounds(layer.end + delta, start + 1, maximum) : layer.end;
+    if (!commit) {
+      setTrimPreview({ ...target, start, end });
+      seek(target.edge === 'start' ? start : end - 1, false);
+      return;
+    }
+    if (start === layer.start && end === layer.end) return;
+    const updated = { ...layer, start, end };
+    if (updated.kind === 'video' || updated.kind === 'audio') updated.inFrame += start - layer.start;
+    if (updated.kind === 'text' || updated.kind === 'image') updated.keys = updated.keys?.filter((key) => start <= key.frame && key.frame < end);
+    changeLayer(updated);
+    setPosition(Math.min(total, target.edge === 'start' ? start : end - 1));
+  }
+
+  function trimTarget(element: Element | null): TrimTarget | undefined {
+    const grip = element?.closest<HTMLElement>('[data-trim]');
+    const edge = grip?.dataset.trim;
+    const id = grip?.dataset.trimId;
+    if (!id || (edge !== 'start' && edge !== 'end')) return;
+    return { id, edge, kind: grip.dataset.trimKind === 'layer' ? 'layer' : 'clip' };
+  }
+
+  function startTimelinePointer(event: PointerEvent<HTMLDivElement>) {
+    const element = event.target;
+    if (!(element instanceof HTMLElement) || event.button !== 0 || !total) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const target = trimTarget(element);
+    if (target && !disabled && event.isPrimary && !trimDrag.current) {
+      event.preventDefault();
+      stopEdit();
+      trimDrag.current = { pointer: event.pointerId, clientX: event.clientX, scale: rulerFrames / bounds.width, target };
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (element.classList.contains('lane')) seek((event.clientX - bounds.left) / bounds.width * rulerFrames);
+  }
+
+  function finishTimelineTrim(event: PointerEvent<HTMLDivElement>, commit: boolean) {
+    const drag = trimDrag.current;
+    if (!drag || drag.pointer !== event.pointerId) return;
+    trimDrag.current = null;
+    setTrimPreview(undefined);
+    if (commit) trimTimeline(drag.target, Math.round((event.clientX - drag.clientX) * drag.scale), true);
+  }
+
   function split() {
     if (!active || draft?.changed) return;
     const rightId = crypto.randomUUID();
@@ -570,12 +687,18 @@ export default function Editor() {
   const selectedIndex = timeline.findIndex((entry) => entry.clip.id === selected?.clip.id);
   const disabled = Boolean(busy || draft?.changed);
   const aspect = project.ratio ?? '16:9';
+  const canvasRatio = ratioPresets[aspect].width / ratioPresets[aspect].height;
+  const [exportWidth, exportHeight] = renderSize(aspect, exportOptions.resolution, exportOptions.format);
   const effect = (project.layers ?? []).findLast((layer) => layer.kind === 'adjustment' && layer.start <= frame && frame < layer.end);
   const look = effect?.kind === 'adjustment' ? effect.look : active?.clip.options?.look;
   const pictureFilter = look === 'mono' ? 'grayscale(1)' : look === 'warm' ? 'sepia(.26)' : look === 'vivid' ? 'saturate(1.38) contrast(1.08)' :
     look === 'cinematic' ? 'saturate(.77) contrast(1.12) brightness(.93)' : undefined;
   const reframe = active?.clip.options?.reframe && aspect !== '16:9';
   const face = reframe ? active?.clip.options?.faces?.findLast((face) => face.id === (active?.clip.options?.subject ?? active?.clip.options?.faces?.[0]?.id) && face.frame <= currentSource) : undefined;
+  const sourceRatio = activeAsset?.width && activeAsset.height ? activeAsset.width / activeAsset.height : 16 / 9;
+  const facePoint = face ? faceFocus(face, sourceRatio) : undefined;
+  const centerCrop = (focus: number, scale: number) => scale > 1 ? clipBounds((focus * scale - .5) / (scale - 1), 0, 1) * 100 : 50;
+  const objectPosition = facePoint ? `${centerCrop(facePoint.x, sourceRatio / canvasRatio)}% ${centerCrop(facePoint.y, canvasRatio / sourceRatio)}%` : 'center';
   useEffect(() => { if (video.current) video.current.volume = clipBounds(active?.clip.options?.volume ?? 1, 0, 1); }, [active]);
   const canSplit = !!active && frame > active.start && frame < active.end && timeline.length < MAX_CLIPS;
 
@@ -612,12 +735,22 @@ export default function Editor() {
                 <label>Format<select value={exportOptions.format} onChange={(event) => setExportOptions({ ...exportOptions, format: event.target.value as ExportOptions['format'] })}>
                   {formats.map((format) => <option key={format} value={format}>{format === 'transparent' ? 'Transparent graphics (WebM)' : format.toUpperCase()}</option>)}
                 </select></label>
-                <label>Resolution<select value={exportOptions.resolution} onChange={(event) => setExportOptions({ ...exportOptions, resolution: Number(event.target.value) as ExportOptions['resolution'] })}>
-                  <option value="720">720p</option><option value="1080">1080p</option><option value="2160">4K</option>
-                </select></label>
                 <label>Aspect ratio<select aria-label="Export aspect ratio" value={aspect} disabled={disabled} onChange={(event) => editProject({ ...project, ratio: event.target.value as Project['ratio'] })}>
-                  {ratios.map((ratio) => <option key={ratio}>{ratio}</option>)}
+                  {ratios.map((ratio) => <option key={ratio} value={ratio}>{ratioPresets[ratio].label} · {ratio}</option>)}
                 </select></label>
+                <label>Resolution<select aria-label="Resolution" disabled={exportOptions.format === 'gif'} value={exportOptions.resolution} onChange={(event) => setExportOptions({ ...exportOptions, resolution: Number(event.target.value) as ExportOptions['resolution'] })}>
+                  {resolutions.map((resolution) => <option key={resolution} value={resolution}>{renderSize(aspect, resolution, exportOptions.format).join(' × ')}</option>)}
+                </select></label>
+                <label>Framing<select aria-label="Canvas framing" value={project.frameFit ?? 'fit'} disabled={disabled} onChange={(event) =>
+                  editProject({ ...project, frameFit: event.target.value as Project['frameFit'] })}>
+                  <option value="fit">Fit · keep the full image</option>
+                  <option value="fill">Fill · crop to the frame</option>
+                </select></label>
+                {desktop && <div className="export-folder">
+                  <span>Default save folder</span>
+                  <small title={exportFolder}>{exportFolder || 'Downloads'}</small>
+                  <Button type="button" variant="outline" className="secondary" disabled={!!busy} onClick={() => void chooseExportFolder()}>Change folder</Button>
+                </div>}
                 <AssetCredits project={project} />
               </PopoverContent>
             </Popover>
@@ -656,12 +789,12 @@ export default function Editor() {
           <div className="panel-title"><span><MonitorPlay size={17} /> {draft?.changed ? 'Draft preview' : 'Preview'}</span>
             <div className="preview-actions"><ToolButton label="Render preview" disabled={!!busy || !total} onClick={() => void exportVideo(true)}><Film size={16} /></ToolButton>
               <select aria-label="Aspect ratio" value={aspect} disabled={disabled} onChange={(event) => editProject({ ...project, ratio: event.target.value as Project['ratio'] })}>
-                {ratios.map((ratio) => <option key={ratio}>{ratio}</option>)}</select></div>
+                {ratios.map((ratio) => <option key={ratio} value={ratio}>{ratio}</option>)}</select></div>
           </div>
           <div className="stage" ref={stage}>
-            <div className="canvas" data-aspect={aspect}>
+            <div className="canvas" data-aspect={aspect} style={{ '--canvas-ratio': canvasRatio } as CSSProperties}>
               {active && activeAsset ? <video key={activeAsset.id} ref={video} src={assetUrl(activeAsset.id)} playsInline muted={muted}
-                style={{ filter: pictureFilter, objectFit: reframe ? 'cover' : 'contain', objectPosition: face ? `${clipBounds((face.x + face.w / 2) * 100, 0, 100)}% 50%` : 'center' }}
+                style={{ filter: pictureFilter, objectFit: reframe || project.frameFit === 'fill' ? 'cover' : 'contain', objectPosition }}
                 preload="auto" onLoadedMetadata={(event) => onReady(event.currentTarget)}
                 onError={() => { setPlaying(false); setError('This media is no longer available. Import it again to continue.'); }}
               /> : <div className="empty-preview"><span><Video size={30} strokeWidth={1.5} /></span><strong>Start with a video</strong><p>Import footage to play and edit it here.</p><Button variant="outline" className="secondary" onClick={() => void chooseMedia()} disabled={disabled || !history.ready}><Plus size={16} /> Import video</Button></div>}
@@ -705,7 +838,7 @@ export default function Editor() {
               </div> : <div className="inspector-empty"><Film size={26} strokeWidth={1.4} /><p>Select a clip to adjust its timing.</p></div>}
             </TabsContent>
             <TabsContent value="captions" className="inspector-scroll">
-              <CaptionsPanel project={project} asset={selectedAsset} frame={frame} disabled={disabled} claude={providers.claude}
+              <CaptionsPanel project={project} asset={selectedAsset} frame={frame} cueSelection={cueSelection} disabled={disabled} claude={providers.claude}
                 google={providers.googleStt} gemini={providers.gemini} deepseek={providers.deepseek} edit={editProject} seek={seek} run={runJob} />
             </TabsContent>
             <TabsContent value="create" className="inspector-scroll">
@@ -740,21 +873,42 @@ export default function Editor() {
             </div>
             <div className="timeline-scroll" ref={timelineScroll}>
               <div className="timeline-inner" style={{ width: `${2 ** zoom * 100}%` }}
-                onPointerDown={(event) => {
-                  const target = event.target;
-                  if (!(target instanceof HTMLElement) || !target.classList.contains('video-lane') || event.button !== 0 || !total) return;
-                  const bounds = target.getBoundingClientRect();
-                  seek((event.clientX - bounds.left) / bounds.width * rulerFrames);
+                onPointerDown={startTimelinePointer}
+                onPointerMove={(event) => {
+                  const drag = trimDrag.current;
+                  if (drag?.pointer === event.pointerId) trimTimeline(drag.target, Math.round((event.clientX - drag.clientX) * drag.scale), false);
+                }}
+                onPointerUp={(event) => finishTimelineTrim(event, true)}
+                onLostPointerCapture={(event) => finishTimelineTrim(event, false)}
+                onKeyDown={(event) => {
+                  if (!(event.target instanceof HTMLElement) || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+                  const target = trimTarget(event.target);
+                  if (!target) return;
+                  event.preventDefault();
+                  trimTimeline(target, (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? FPS : 1), true);
                 }}
                 onClick={(event) => {
                   const target = event.target;
                   const item = target instanceof Element ? target.closest<HTMLButtonElement>('[data-frame]') : null;
-                  if (!item) return;
-                  const { clip, cue, layer, frame: targetFrame } = item.dataset;
+                  if (!item || trimDrag.current) return;
+                  const { clip, cue, layer } = item.dataset;
+                  const start = Number(item.dataset.frame);
+                  const end = Number(item.dataset.end);
+                  const bounds = event.currentTarget.getBoundingClientRect();
+                  const at = event.detail && Number.isFinite(end)
+                    ? clipBounds(Math.round((event.clientX - bounds.left) / bounds.width * rulerFrames), start, end - 1)
+                    : start;
                   if (clip) setSelectedId(clip);
+                  if (cue) {
+                    const source = timeline.find((entry) => entry.start <= at && at < entry.end && cue.startsWith(entry.clip.id + ':'));
+                    if (source) {
+                      setSelectedId(source.clip.id);
+                      setCueSelection({ assetId: source.clip.assetId, id: cue.slice(source.clip.id.length + 1) });
+                    }
+                  }
                   setLayerId(layer ?? '');
                   setTab(cue ? 'captions' : 'clip');
-                  seek(Number(targetFrame));
+                  seek(at);
                 }}
                 onDragOver={(event) => {
                   const target = event.target;
@@ -788,7 +942,7 @@ export default function Editor() {
                 }}>
                 <TimelineRuler frame={frame} total={total} rulerFrames={rulerFrames} scroll={timelineScroll} zoom={zoom} seek={seek} onScrub={scrub} />
                 <TimelineTracks entries={timeline} assets={assets} cues={cueMarkers} layers={project.layers}
-                  selectedClip={selected?.clip.id} selectedLayer={layerId} rulerFrames={rulerFrames} disabled={disabled} />
+                  selectedClip={layerId ? undefined : selected?.clip.id} selectedLayer={layerId} trim={trimPreview} rulerFrames={rulerFrames} disabled={disabled} />
                 {total > 0 && <div className="playhead multi-playhead" aria-hidden="true"
                   style={{ '--playhead-progress': frame / rulerFrames } as CSSProperties} />}
               </div>
@@ -799,7 +953,7 @@ export default function Editor() {
       <footer className="statusbar">
         <span className="status-project">{timeline.length} {timeline.length === 1 ? 'clip' : 'clips'} <span className="status-divider" /> 30 fps</span>
         <span className="status-operation" role="status">{busy && <LoaderCircle size={13} className="working-spinner" />}
-          {busy ?? `${exportOptions.resolution === 2160 ? '4K' : exportOptions.resolution + 'p'} · ${aspect}`}
+          {busy ?? (saveStatus || `${exportWidth} × ${exportHeight} · ${aspect}`)}
         </span>
       </footer>
       <AnimatePresence initial={false}>

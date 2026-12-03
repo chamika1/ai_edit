@@ -1,6 +1,14 @@
 import { type Project, FPS, layout } from './project';
 
-export const ratios = ['16:9', '9:16', '1:1'] as const;
+export const ratioPresets = {
+  '16:9': { label: 'YouTube', width: 16, height: 9 },
+  '1:1': { label: 'Square', width: 1, height: 1 },
+  '4:5': { label: 'Facebook Feed', width: 4, height: 5 },
+  '9:16': { label: 'Reels', width: 9, height: 16 },
+} as const;
+export const ratios = Object.keys(ratioPresets) as Ratio[];
+export const resolutions = [720, 1080, 1440, 2160] as const;
+export const frameFits = ['fit', 'fill'] as const;
 export const styles = ['outline', 'karaoke', 'pop', 'boxed'] as const;
 export const looks = ['original', 'cinematic', 'mono', 'warm', 'vivid', 'grain'] as const;
 export const transitions = ['cut', 'fade', 'slide', 'zoom', 'glitch', 'whip', 'dissolve'] as const;
@@ -8,7 +16,8 @@ export const animations = ['none', 'fade', 'pop', 'rise', 'typewriter'] as const
 export const formats = ['mp4', 'mov', 'webm', 'gif', 'transparent'] as const;
 export const masks = ['none', 'rectangle', 'circle', 'chroma'] as const;
 
-export type Ratio = typeof ratios[number];
+export type Ratio = keyof typeof ratioPresets;
+export type FrameFit = typeof frameFits[number];
 export type CaptionStyle = typeof styles[number];
 export type Look = typeof looks[number];
 export type Transition = typeof transitions[number];
@@ -124,7 +133,7 @@ export const layerKinds = ['video', 'text', 'image', 'audio', 'adjustment'] as c
 
 export interface ExportOptions {
   format: ExportFormat;
-  resolution: 720 | 1080 | 2160;
+  resolution: typeof resolutions[number];
 }
 
 export const defaultExport: ExportOptions = { format: 'mp4', resolution: 720 };
@@ -132,11 +141,19 @@ export const defaultTransform: Transform = { x: 0, y: 0, scale: 1, rotation: 0, 
 export const clipBounds = (value: number, minimum: number, maximum: number) => Math.max(minimum, Math.min(maximum, value));
 export const seconds = (frames: number) => (frames / FPS).toFixed(6);
 
-export function renderSize(ratio: Ratio, resolution: number) {
-  const wide = Math.round(resolution * 16 / 9 / 2) * 2;
-  if (ratio === '9:16') return [resolution, wide] as const;
-  if (ratio === '1:1') return [resolution, resolution] as const;
-  return [wide, resolution] as const;
+export function renderSize(ratio: Ratio, resolution: number, format?: ExportFormat) {
+  const { width, height } = ratioPresets[ratio];
+  const base = resolution / Math.min(width, height);
+  const scale = format === 'gif' ? Math.min(base, 720 / width) : base;
+  return [Math.round(width * scale / 2) * 2, Math.round(height * scale / 2) * 2] as const;
+}
+
+export function faceFocus(face: FaceBox, sourceAspect: number) {
+  const relative = sourceAspect * 9 / 16;
+  return {
+    x: clipBounds((face.x + face.w / 2 - .5) / Math.min(1, relative) + .5, 0, 1),
+    y: clipBounds((face.y + face.h / 2 - .5) / Math.min(1, 1 / relative) + .5, 0, 1),
+  };
 }
 
 export function transformAt(layer: ImageLayer | TitleLayer, frame: number): Transform {

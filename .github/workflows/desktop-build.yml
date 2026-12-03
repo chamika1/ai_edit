@@ -33,7 +33,7 @@ jobs:
           - os: ubuntu-latest
             platform: linux
             extension: AppImage
-          - os: macos-latest
+          - os: macos-15
             platform: macos
             extension: dmg
     runs-on: ${{ matrix.os }}

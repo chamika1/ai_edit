@@ -1,12 +1,18 @@
+import type { CaptionStyle, ClipOptions, Layer, Ratio, Transcript } from './studio';
+
 export const FPS = 30;
 export const MAX_CLIPS = 50;
 export const MAX_UPLOAD = 200 * 1024 * 1024;
-export const MAX_FRAMES = 10 * 60 * FPS;
+export const MAX_FRAMES = 2 ** 31 - 1;
 
 export interface Asset {
   id: string;
   name: string;
   frames: number;
+  kind?: 'video' | 'image' | 'audio';
+  width?: number;
+  height?: number;
+  native?: boolean;
 }
 
 export interface Clip {
@@ -14,11 +20,20 @@ export interface Clip {
   assetId: string;
   inFrame: number;
   outFrame: number;
+  options?: ClipOptions;
 }
 
 export interface Project {
   version: 1;
   assets: Asset[];
+  name?: string;
+  goldenLine?: string;
+  transitionSound?: boolean;
+  ratio?: Ratio;
+  captionStyle?: CaptionStyle;
+  captionsEnabled?: boolean;
+  transcripts?: Record<string, Transcript>;
+  layers?: Layer[];
   tracks: [{ id: 'v1'; type: 'video'; clips: Clip[] }];
 }
 
@@ -70,7 +85,8 @@ export function trimClip(project: Project, id: string, inFrame: number, outFrame
 }
 
 export function timecode(frame: number) {
-  const parts = [Math.floor(frame / (FPS * 60)), Math.floor(frame / FPS) % 60, frame % FPS];
+  const hours = Math.floor(frame / (FPS * 3600));
+  const parts = [...(hours ? [hours] : []), Math.floor(frame / (FPS * 60)) % 60, Math.floor(frame / FPS) % 60, frame % FPS];
   return parts.map((part) => String(part).padStart(2, '0')).join(':');
 }
 

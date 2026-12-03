@@ -1,0 +1,51 @@
+name: Package desktop editor
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'desktop/**'
+      - 'lib/**'
+      - 'public/**'
+      - 'remotion/**'
+      - 'scripts/**'
+      - 'package*.json'
+      - '.github/workflows/desktop-build.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+            extension: exe
+          - os: ubuntu-latest
+            platform: linux
+            extension: AppImage
+          - os: macos-latest
+            platform: macos
+            extension: dmg
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run desktop:dist -- --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          NEXT_TELEMETRY_DISABLED: '1'
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ai-edit-studio-${{ matrix.platform }}
+          path: release/*.${{ matrix.extension }}
+          if-no-files-found: error

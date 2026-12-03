@@ -1,0 +1,4 @@
+faster-whisper>=1.2,<2
+opencv-contrib-python>=4.12,<6
+mediapipe>=0.10.32,<0.11
+yt-dlp

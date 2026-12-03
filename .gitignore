@@ -3,3 +3,8 @@ node_modules/
 next-env.d.ts
 *.tsbuildinfo
 .media/
+.env
+.env.local
+.venv/
+__pycache__/
+release/

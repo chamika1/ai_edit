@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { type Asset, FPS } from './project';
 
 const exec = promisify(execFile);
-const root = resolve(process.env.MEDIA_DIR || '.media');
+const root = resolve(/*turbopackIgnore: true*/ process.env.MEDIA_DIR || '.media');
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 
 export async function mediaRoot() {
@@ -17,7 +17,7 @@ export async function mediaRoot() {
 
 export function assetPath(id: string) {
   if (!uuid.test(id)) throw new Error('Invalid asset ID');
-  return join(root, id);
+  return join(/*turbopackIgnore: true*/ root, id);
 }
 
 export async function readAsset(id: string): Promise<Asset> {
@@ -27,10 +27,10 @@ export async function readAsset(id: string): Promise<Asset> {
 export async function probe(file: string) {
   const { stdout } = await exec('ffprobe', [
     '-v', 'error', '-protocol_whitelist', 'file', '-show_entries',
-    'format=duration:stream=codec_type,nb_frames,duration', '-of', 'json', file,
+    'format=duration:stream=codec_type,codec_name,pix_fmt,channels,width,height,nb_frames,duration', '-of', 'json', file,
   ], { timeout: 15_000 });
   return JSON.parse(stdout) as {
-    streams?: { codec_type: string; nb_frames?: string; duration?: string }[];
+    streams?: { codec_type: string; codec_name?: string; pix_fmt?: string; channels?: number; width?: number; height?: number; nb_frames?: string; duration?: string }[];
     format?: { duration?: string };
   };
 }
@@ -39,7 +39,7 @@ export async function ffmpeg(args: string[]) {
   await exec('ffmpeg', [
     '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-filter_threads', '2',
     '-filter_complex_threads', '2', ...args,
-  ], { timeout: 5 * 60_000, maxBuffer: 1024 * 1024 });
+  ], { timeout: 12 * 60 * 60_000, maxBuffer: 1024 * 1024 });
 }
 
 export const dimensions = 'scale=1280:720:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1';
@@ -49,20 +49,20 @@ export const encoding = [
   '-threads', '2', '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-movflags', '+faststart',
 ];
 
-export async function normalize(input: string, output: string, audio: boolean) {
+export async function normalize(input: string, output: string, audio: boolean, long = false) {
   const silentInput = audio ? [] : ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo'];
   await ffmpeg([
     '-protocol_whitelist', 'file', '-threads', '2', '-i', input, ...silentInput,
     '-map', '0:v:0', '-map', audio ? '0:a:0' : '1:a:0',
-    '-vf', `fps=${FPS},${dimensions}`, '-af', 'aresample=async=1:first_pts=0,apad',
-    '-shortest', ...encoding, output,
+    '-vf', `${dimensions},fps=${FPS}`, '-af', 'aresample=async=1:first_pts=0,apad',
+    '-shortest', ...encoding, ...(long ? ['-preset', 'ultrafast', '-crf', '23'] : []), output,
   ]);
 }
 
 export async function serveFile(file: string, type: string, range: string | null = null, name?: string, cleanup?: () => void) {
   const { size } = await stat(file);
   const headers = new Headers({ 'Content-Type': type, 'Cache-Control': 'private, no-store' });
-  if (type === 'video/mp4') headers.set('Accept-Ranges', 'bytes');
+  if (type.endsWith('/mp4')) headers.set('Accept-Ranges', 'bytes');
   if (name) headers.set('Content-Disposition', `attachment; filename="${name}"`);
   let start = 0;
   let end = size - 1;

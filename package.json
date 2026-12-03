@@ -1,23 +1,75 @@
 {
   "name": "ai-edit",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "desktop": "electron .",
+    "desktop:pack": "npm run build && electron-builder --dir",
+    "desktop:dist": "npm run build && electron-builder",
+    "worker:setup": "node scripts/setup-worker.cjs"
   },
   "dependencies": {
+    "@remotion/bundler": "^4.0.548",
+    "@remotion/renderer": "^4.0.548",
+    "google-auth-library": "^11.3.4",
     "lucide-react": "^1.87.0",
     "next": "^16.5.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "remotion": "^4.0.548"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.9.3"
-  }
+  },
+  "main": "desktop/main.cjs",
+  "build": {
+    "appId": "com.aiedit.studio",
+    "productName": "AI Edit Studio",
+    "asar": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "desktop/**/*",
+      "app/**/*",
+      "lib/**/*",
+      "remotion/**/*",
+      "scripts/**/*",
+      "public/**/*",
+      "package.json",
+      "tsconfig.json",
+      "next.config.ts",
+      ".next/**/*",
+      "!.next/cache/**/*",
+      "!.next/dev/**/*",
+      "!.next/diagnostics/**/*"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "AudioVideo"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ]
+    }
+  },
+  "description": "Local-first editor for videos, Sinhala captions, and AI-assisted reels",
+  "author": "AI Edit Studio"
 }

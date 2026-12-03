@@ -718,7 +718,13 @@ export default function Editor() {
                       draggable={!disabled}
                       onDragStart={(event) => event.dataTransfer.setData('application/x-ai-clip', entry.clip.id)}
                       onDragOver={(event) => { if (event.dataTransfer.types.includes('application/x-ai-clip')) event.preventDefault(); }}
-                      onDrop={(event) => { event.preventDefault(); event.stopPropagation(); moveTimelineClip(event.dataTransfer.getData('application/x-ai-clip'), entry.clip.id); }}
+                      onDrop={(event) => {
+                        const draggedId = event.dataTransfer.getData('application/x-ai-clip');
+                        if (!draggedId) return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        moveTimelineClip(draggedId, entry.clip.id);
+                      }}
                       onClick={() => { setLayerId(''); setSelectedId(entry.clip.id); setTab('clip'); seek(entry.start); }}>
                       <span><Film size={13} /> {asset?.name}</span>
                     </button>;
@@ -734,13 +740,22 @@ export default function Editor() {
                   {layerKinds.map((kind) => <div key={kind} className="lane compact" aria-label={layerNames[kind]}
                     onDragOver={(event) => { if (event.dataTransfer.types.includes('application/x-ai-layer')) event.preventDefault(); }}
                     onDrop={(event) => {
-                      event.preventDefault(); event.stopPropagation();
+                      const draggedId = event.dataTransfer.getData('application/x-ai-layer');
+                      if (!draggedId) return;
+                      event.preventDefault();
+                      event.stopPropagation();
                       const bounds = event.currentTarget.getBoundingClientRect();
-                      moveLayer(event.dataTransfer.getData('application/x-ai-layer'), Math.round((event.clientX - bounds.left) / bounds.width * rulerFrames));
+                      const grip = Number(event.dataTransfer.getData('application/x-ai-layer-offset')) || 0;
+                      moveLayer(draggedId, Math.round((event.clientX - bounds.left) / bounds.width * rulerFrames) - grip);
                     }}>
                     {(project.layers ?? []).filter((layer) => layer.kind === kind).map((layer) =>
                       <button key={layer.id} className={`track-item ${kind}-item ${layer.id === layerId ? 'selected' : ''}`}
-                        draggable={!disabled} onDragStart={(event) => event.dataTransfer.setData('application/x-ai-layer', layer.id)}
+                        draggable={!disabled} onDragStart={(event) => {
+                          const bounds = event.currentTarget.getBoundingClientRect();
+                          const grip = Math.max(0, Math.round((event.clientX - bounds.left) / bounds.width * (layer.end - layer.start)));
+                          event.dataTransfer.setData('application/x-ai-layer', layer.id);
+                          event.dataTransfer.setData('application/x-ai-layer-offset', String(grip));
+                        }}
                         style={{ left: ratio(layer.start), width: ratio(layer.end - layer.start) }}
                         onClick={() => { setLayerId(layer.id); setTab('clip'); seek(layer.start); }}>
                         {layer.kind === 'text' ? layer.text : 'assetId' in layer ? assets.get(layer.assetId)?.name : layer.look}

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { AudioLines, Captions, Film, ImagePlus, Layers, Sparkles, Type, Wand2 } from 'lucide-react';
 import { assetUrl, type Asset, type Clip, type Project, FPS, layout, timecode } from '@/lib/project';
 import {
@@ -300,15 +301,21 @@ function CueFields({ cue, limit, typing, save, remove }: {
         const input = event.currentTarget;
         const caret = input.selectionStart;
         if (caret !== input.selectionEnd) return;
-        const before = text.slice(0, caret);
+        const value = input.value;
+        const before = value.slice(0, caret);
         const token = /\\?[A-Za-z][A-Za-z0-9_'\-]*[.,!?]?$/.exec(before);
         if (!token) return;
         const rewritten = before.slice(0, token.index) + singlishToSinhala(token[0]);
         const plusSpace = event.key === ' ' ? ' ' : '';
         if (event.key === ' ') event.preventDefault();
-        const next = rewritten + plusSpace + text.slice(caret);
-        setText(next.slice(0, 600));
-        if (event.key === ' ') requestAnimationFrame(() => input.setSelectionRange(rewritten.length + 1, rewritten.length + 1));
+        const next = (rewritten + plusSpace + value.slice(caret)).slice(0, 600);
+        if (event.key === ' ') {
+          flushSync(() => setText(next));
+          const destination = Math.min(rewritten.length + 1, next.length);
+          input.setSelectionRange(destination, destination);
+        } else {
+          setText(next);
+        }
       }} /></label>
     {typing === 'singlish' && <small>Type a Singlish word and press Space. Prefix an English word with a backslash to keep its spelling.</small>}
     <div className="trim-fields">
